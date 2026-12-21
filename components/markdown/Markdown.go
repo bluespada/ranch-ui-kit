@@ -1,0 +1,503 @@
+// Package markdown renders agent output to styled terminal lines.
+//
+// The pipeline is fixed: normalize delimiters, parse, render lines,
+// wrap to width, then apply links. Behaviour follows the renderer
+// renderer's stage order; the Go stack is goldmark plus chroma plus
+// x/ansi. Strikethrough is strict: only ~~text~~ strikes, single
+// ~text~ stays literal so model output like ~**10%** never strikes.
+package markdown
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark"
+
+	"github.com/bluespada/ranch-ui-kit/components/markdown/lexer"
+)
+
+// MermaidMode selects how mermaid fences render. The default is
+// streaming so a fence shows its framed box from the first chunk.
+type MermaidMode string
+
+// The three accepted mermaid modes. Any other value is a
+// construction error naming the value, never a silent fallback.
+const (
+	MermaidOff       MermaidMode = "off"
+	MermaidFinal     MermaidMode = "final"
+	MermaidStreaming MermaidMode = "streaming"
+)
+
+// CodeBlock is one fenced or indented code block inside a rendered
+// frame: the fence info string, the body exactly as written, and the
+// rendered line range that carries it. Selection copies the body, so a
+// wrapped or padded rendering never reaches the clipboard.
+type CodeBlock struct {
+	Info string
+	Body string
+	From int
+	To   int
+}
+
+// Output is one render's result: the styled lines the operator sees,
+// their plain text, and the code blocks behind them. Plain text is
+// cached here because selection reads it on every drag, and stripping
+// ANSI per frame would repeat work the renderer already did.
+type Output struct {
+	Lines  []string
+	Plain  []string
+	Blocks []CodeBlock
+	// Bound is the number of leading lines that lie before the frozen boundary, or
+	// 0 when the render has no boundary to mark. It is the port of the renderer
+	// Checkpoint.output_lines, which the renderer returns beside the lines it
+	// produced so the frozen head knows how much of the output is stable.
+	Bound int
+	// Stable is how many leading lines the next render at the same width reproduces
+	// exactly, which is the frozen head's own line count. A caller decorating these
+	// lines may reuse what it already built for them instead of decorating again, and
+	// the claim is the same one this renderer already relies on to keep the head:
+	// those lines are not re-parsed, so they cannot change.
+	Stable int
+
+	// Continued reports that this render extended the accumulated source instead of
+	// restarting it. Stable promises the head of the *next* render, so a caller may only
+	// act on the previous promise when this render carried the same document forward: a
+	// reset makes every earlier promise void.
+	Continued bool
+
+	// Static marks the lines that are fixed structure rather than flowing text,
+	// one flag per line: tables and mermaid diagrams. A stream effect leaves
+	// these lines alone.
+	Static []bool
+	// Decor reports, per line, how many leading cells are decoration (list
+	// markers, quote bars) instead of text. A stream effect leaves them alone.
+	Decor []int
+}
+
+// appendOutput appends a tail frame onto out in place, shifting the
+// tail's code block ranges onto the joined line numbering. It is the
+// truncate-and-append path the renderer rerender_tail takes: the frozen head
+// stays where it is and only the tail is re-rendered, so a delta never
+// copies the stable prefix.
+func appendOutput(out *Output, tail Output) {
+	shift := len(out.Lines)
+	for len(out.Static) < shift {
+		out.Static = append(out.Static, false)
+	}
+	for len(out.Decor) < shift {
+		out.Decor = append(out.Decor, 0)
+	}
+	out.Lines = append(out.Lines, tail.Lines...)
+	out.Plain = append(out.Plain, tail.Plain...)
+	out.Static = append(out.Static, tail.Static...)
+	out.Decor = append(out.Decor, tail.Decor...)
+	for _, b := range tail.Blocks {
+		b.From += shift
+		b.To += shift
+		out.Blocks = append(out.Blocks, b)
+	}
+}
+
+// truncateOutput drops everything at and after line n, keeping the
+// code blocks that still lie entirely inside the kept prefix. A block
+// straddling the cut is not stable yet, so the next render rebuilds
+// it; this mirrors the renderer discarding stale tail spans on every
+// rerender_tail.
+func truncateOutput(out *Output, n int) {
+	if n < 0 {
+		n = 0
+	}
+	if n > len(out.Lines) {
+		n = len(out.Lines)
+	}
+	out.Lines = out.Lines[:n]
+	if len(out.Plain) > n {
+		out.Plain = out.Plain[:n]
+	}
+	if len(out.Static) > n {
+		out.Static = out.Static[:n]
+	}
+	if len(out.Decor) > n {
+		out.Decor = out.Decor[:n]
+	}
+	kept := out.Blocks[:0]
+	for _, b := range out.Blocks {
+		if b.To <= n {
+			kept = append(kept, b)
+		}
+	}
+	out.Blocks = kept
+}
+
+// plainLines strips the styling from a frame's lines for selection.
+func plainLines(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, ln := range lines {
+		out[i] = ansi.Strip(ln)
+	}
+	return out
+}
+
+// Renderer renders markdown text into styled lines. It is
+// loop-owned: one goroutine drives Push and Render, with no locks
+// and no background work, mirroring the agent loop's single-owner
+// rule. It is the port of a streaming markdown renderer: one
+// accumulated source, one reusable output buffer whose frozen head is
+// truncated and re-extended per delta, and one checkpoint that says
+// where the stable prefix ends.
+type Renderer struct {
+	style     StyleBag
+	resolved  resolvedStyles
+	width     int
+	mermaid   MermaidMode
+	osc8      bool
+	lexers    lexer.Cache
+	codeCache map[string][]string
+	// fenceMemo memoizes the fence currently streaming so a delta highlights only
+	// the lines it added. It is renderer state, not per-emitter, because a
+	// streamed fence spans many renders.
+	fenceMemo fenceMemo
+	// norm is the streaming LaTeX delimiter normalizer. rawIn is the
+	// raw source it has consumed and normed is the normalized form it
+	// produced. the renderer feeds each chunk to its normalizer as it arrives
+	// and keeps the state between chunks; carrying the same state here
+	// means a delta normalizes only its own bytes instead of the whole
+	// document. The normalizer holds back a bounded ambiguous suffix,
+	// so normed may lag the raw input by a few bytes until more
+	// arrives, exactly as the renderer does while a stream is live.
+	norm latexNormalizer
+	// rawIn and normed accumulate the stream. They are builders because a delta appends a
+	// few bytes to an answer that may already be tens of kilobytes: concatenating strings
+	// copied the whole document on every delta, which made the cost of a frame grow with the
+	// answer. Builder.String is a zero-copy view, and appending never rewrites the bytes a
+	// string already returned, so a held view stays the text it was.
+	rawIn  strings.Builder
+	normed strings.Builder
+	// softBreak keeps the author's newline inside a paragraph instead of collapsing it to a
+	// space. the renderer defaults to collapsing, so prose flows and a hard-wrapped source line does
+	// not become a display line. A caller that needs the source's own line shape, a user
+	// message or a plan preview, turns it off. This is the renderer collapse_soft_breaks.
+	softBreak bool
+	frozen    frozenState
+	// source is the accumulated normalized stream, the buffer every
+	// push extends. output is the single reusable frame the renderer keeps:
+	// the frozen head at the start, the tail appended after, truncated
+	// back to the frozen line count on every render.
+	source  string
+	output  Output
+	parseMD goldmark.Markdown
+	// renderedSource and renderedWidth describe the frame output
+	// currently holds. A render for the same source at the same
+	// width is a no-op returning the cached frame, which is what makes
+	// the renderer view() cheap and what keeps a second View from paying
+	// for the tail twice.
+	renderedSource string
+	renderedWidth  int
+	// parseCount counts tail parses, so a test can assert a second
+	// view of the same text re-parses nothing.
+	parseCount int
+	// literalMarkup keeps raw HTML on screen as the author typed it, which is what a prompt needs:
+	// an operator writing <div /> is describing markup, and a renderer that swallowed it left a blank
+	// row. A reasoning body or an answer leaves it off, so a tag there never reaches the reader.
+	literalMarkup bool
+}
+
+// New builds a renderer with the resolved style bag, mermaid mode,
+// and the construction-time OSC8 capability probe.
+func New(style StyleBag, mermaid MermaidMode, osc8 bool) (*Renderer, error) {
+	if !mermaid.Valid() {
+		return nil, fmt.Errorf("markdown: unknown mermaid mode %q", string(mermaid))
+	}
+	r := &Renderer{
+		style:    style,
+		resolved: resolve(&style),
+		mermaid:  mermaid,
+		osc8:     osc8,
+
+		codeCache: map[string][]string{},
+		width:     80,
+	}
+	// The normalizer's zero value is not its start state: atLineStart must be true so a
+	// fence marker on the first line of the first chunk is recognized. Reset installs
+	// that state, and a fresh renderer must begin where a reset one does.
+	r.norm.reset()
+	r.buildParser()
+	return r, nil
+}
+
+// SetSoftBreak chooses how a soft line break inside a paragraph renders. False, the
+// default, collapses it to a space the way the renderer does, so a hard-wrapped source line flows
+// into one paragraph. True keeps the author's newline, which is what a user message or a
+// plan preview needs when each source line must stay its own display line. It returns the
+// renderer so construction reads as one chain.
+func (r *Renderer) SetSoftBreak(keep bool) *Renderer {
+	r.softBreak = keep
+	r.Invalidate()
+	return r
+}
+
+// SetLiteralMarkup keeps raw HTML on screen as written instead of folding it to the text between its
+// tags. It returns the renderer so construction reads as one chain, and it invalidates the frame
+// because the setting decides what an already-parsed body shows.
+func (r *Renderer) SetLiteralMarkup(literal bool) *Renderer {
+	r.literalMarkup = literal
+	r.Invalidate()
+	return r
+}
+
+// String names the mode so tests and errors can report it.
+func (m MermaidMode) String() string {
+	return string(m)
+}
+
+// Valid reports whether the mode is one of the three the
+// renderer understands. A config resolver calls this before
+// construction so a typo fails the run instead of silently
+// picking a default.
+func (m MermaidMode) Valid() bool {
+	switch m {
+	case MermaidOff, MermaidFinal, MermaidStreaming:
+		return true
+	}
+	return false
+}
+
+func (r *Renderer) View(width int) []string {
+	return r.Render(r.Source(), width)
+}
+
+// Invalidate drops the frozen prefix and the reusable frame, so the
+// next render rebuilds from the accumulated source. A width or theme
+// change calls it: both change the output a frozen prefix would have
+// produced.
+func (r *Renderer) Invalidate() {
+	r.frozen = frozenState{}
+	r.output = Output{}
+	r.renderedSource = ""
+	r.renderedWidth = -1
+}
+
+// ParseCount reports how many tail parses ran. A second view of the
+// same text at the same width parses nothing, so the count pins the
+// no-op path.
+func (r *Renderer) ParseCount() int { return r.parseCount }
+
+// Source reports the accumulated normalized stream, the text every
+// push so far produced. Held-back normalizer bytes are not part of
+// it until more input, or Finish, releases them.
+func (r *Renderer) Source() string { return r.source }
+
+// Push feeds one raw chunk into the stream without rendering, so a
+// replay can batch many chunks and render once at the end. This is
+// the renderer push_chunk_deferred: append now, render later.
+func (r *Renderer) Push(chunk string) {
+	if chunk == "" {
+		return
+	}
+	r.rawIn.WriteString(chunk)
+	r.normed.WriteString(r.norm.push(chunk))
+	// normed holds only the finalized output; the normalizer keeps its ambiguous suffix in
+	// pending, which is not part of normed at all. So the accumulated source is normed
+	// whole, and it lags the raw input by exactly the held-back bytes.
+	r.source = r.normed.String()
+}
+
+// PushAndRender feeds one raw chunk and re-renders the tail, the
+// path a live stream takes per delta. It is the renderer push_and_render.
+func (r *Renderer) PushAndRender(chunk string, width int) Output {
+	r.Push(chunk)
+	return r.renderCurrent(width)
+}
+
+// Finish flushes the normalizer's held-back suffix and re-renders
+// the whole stream once, so a finished document shows its complete
+// text. A stream that ends on an ambiguous delimiter needs it:
+// without the flush the tail would keep showing raw source.
+func (r *Renderer) Finish(width int) Output {
+	r.normed.WriteString(r.norm.flush())
+	r.source = r.normed.String()
+	r.frozen = frozenState{}
+	r.output = Output{}
+	// The flush may leave the source byte-identical to the frame already rendered, when
+	// the normalizer held nothing back, so the no-op cache must be dropped too: otherwise
+	// renderCurrent returns the frame this call just emptied.
+	r.renderedSource = ""
+	r.renderedWidth = -1
+	return r.renderCurrent(width)
+}
+
+// Reset empties the accumulated stream so one renderer can back the
+// next live row. Highlight caches survive: the lexer set and the
+// closed-fence memo describe languages, not this document.
+func (r *Renderer) Reset() {
+	r.source = ""
+	r.output = Output{}
+	r.frozen = frozenState{}
+	r.norm.reset()
+	r.rawIn.Reset()
+	r.normed.Reset()
+}
+
+func (r *Renderer) Render(text string, width int) []string {
+	return r.RenderOutput(text, width).Lines
+}
+
+// RenderOutput renders text into styled lines plus the plain text and
+// code blocks behind them. A caller that only displays the result wants
+// Render; selection wants the plain text, and a copy of a code block
+// wants the body as written. Text that extends the accumulated stream
+// reuses the frozen head and re-renders only the tail; anything else
+// restarts the stream from its first byte.
+//
+// A body that does not extend the accumulated stream is handed over whole, so the normalizer's
+// held-back suffix is released before the render: an unterminated backtick run sits in that suffix
+// because it may still be the opener of a longer one, and a caller that renders once never pushes
+// again. An extending call keeps the hold, because a streaming caller classifies each delta and the
+// held bytes are the construct a later one completes.
+func (r *Renderer) RenderOutput(text string, width int) Output {
+	rawIn := r.rawIn.String()
+	if text == rawIn || text == r.source && rawIn == "" {
+		out := r.renderCurrent(width)
+		out.Continued = true
+		return out
+	}
+	if rawIn != "" && strings.HasPrefix(text, rawIn) {
+		r.Push(text[len(rawIn):])
+		out := r.renderCurrent(width)
+		out.Continued = true
+		return out
+	}
+	if r.source != "" && strings.HasPrefix(text, r.source) && r.norm.pending == "" {
+		r.Push(text[len(r.source):])
+		out := r.renderCurrent(width)
+		out.Continued = true
+		return out
+	}
+	r.Reset()
+	r.pushSettled(text)
+	out := r.renderCurrent(width)
+	out.Continued = false
+	return out
+}
+
+// pushSettled feeds one whole body and releases the ambiguous suffix it left behind, which is what
+// makes a render see the document it was handed rather than the part of it already classified.
+func (r *Renderer) pushSettled(text string) {
+	r.Push(text)
+	r.normed.WriteString(r.norm.flush())
+	r.source = r.normed.String()
+}
+
+// DefaultMermaidMode is the mode a fresh install renders with: a
+// fence shows its framed box from the first chunk.
+const DefaultMermaidMode = MermaidStreaming
+
+// wrapLines folds each rendered line to the target display width.
+// Measurement counts terminal cells through x/ansi, so ANSI escape
+// codes never inflate the width and wide glyphs count their true
+// cells. Wrapping preserves style and hyperlink scope across the
+// break by keeping the line's leading indent and re-opening styles
+// on the continuation line.
+func (r *Renderer) wrapLines(out Output, width int) Output {
+	if width <= 0 {
+		width = r.width
+	}
+	if width <= 0 {
+		return out
+	}
+	// starts[i] is the first wrapped line the source line i produced, so
+	// a code block's line range moves with the wrapping instead of
+	// pointing at the wrong lines once a long line splits.
+	starts := make([]int, len(out.Lines)+1)
+	wrapped := make([]string, 0, len(out.Lines))
+	for i, ln := range out.Lines {
+		starts[i] = len(wrapped)
+		wrapped = append(wrapped, wrapOne(ln, width)...)
+	}
+	starts[len(out.Lines)] = len(wrapped)
+	static := make([]bool, len(wrapped))
+	decor := make([]int, len(wrapped))
+	for i := range out.Static {
+		if !out.Static[i] {
+			continue
+		}
+		for j := starts[i]; j < starts[i+1]; j++ {
+			static[j] = true
+		}
+	}
+	for i := range out.Decor {
+		if out.Decor[i] > 0 && starts[i] < len(wrapped) {
+			decor[starts[i]] = out.Decor[i]
+		}
+	}
+	blocks := make([]CodeBlock, 0, len(out.Blocks))
+	for _, b := range out.Blocks {
+		if b.From < 0 || b.To > len(out.Lines) || b.From >= b.To {
+			continue
+		}
+		b.From, b.To = starts[b.From], starts[b.To]
+		if b.From < b.To {
+			blocks = append(blocks, b)
+		}
+	}
+	// The boundary line count is remapped through the fold: the emitter marks it in
+	// pre-wrap line units, but the truncate-and-append path indexes tail.Lines, which
+	// holds wrapped rows. A boundary block that wraps to several rows would otherwise
+	// undercount the stable prefix and drop its last rows on the next delta.
+	bound := out.Bound
+	if bound > len(out.Lines) {
+		bound = len(out.Lines)
+	}
+	return Output{Lines: wrapped, Blocks: blocks, Bound: starts[bound], Static: static, Decor: decor}
+}
+
+// applyLinks is a pass-through. The OSC 8 sequences are written into the
+// line by the inline pass itself, because the frame the renderer hands the
+// terminal is the styled string and the escapes have to travel with it
+// through the wrap. A renderer built without OSC 8 capability never writes
+// them, so nothing is stripped here.
+func (r *Renderer) applyLinks(out Output) Output {
+	return out
+}
+
+// SetStyle replaces the resolved style bag and repaints every
+// render. A theme change goes through it rather than rebuilding the
+// renderer, because the highlight caches survive a repaint and are
+// the expensive state to keep. The frozen head cannot survive: it
+// holds lines painted in the old colors.
+func (r *Renderer) SetStyle(style StyleBag) {
+	r.style = style
+	r.resolved = resolve(&style)
+	clear(r.codeCache)
+	r.fenceMemo.reset()
+	r.Invalidate()
+}
+
+// CacheBytes reports the source bytes the caches currently hold, which is what a
+// leak test asserts stays bounded across a long stream. The reusable frame plus
+// the accumulated source are bounded by the document, never by the delta count.
+func (r *Renderer) CacheBytes() int {
+	n := len(r.source) + r.rawIn.Len() + r.normed.Len()
+	for _, lines := range r.codeCache {
+		for _, ln := range lines {
+			n += len(ln)
+		}
+	}
+	return n
+}
+
+// FinishStream flushes the normalizer's held-back suffix without rendering, so a
+// caller that renders later sees the whole document. A surface whose body is
+// already complete when it is handed over pushes once and calls this: without it
+// a body ending on an ambiguous delimiter, such as a closing emphasis run, keeps
+// its tail as raw source until more input arrives, and there is no more input.
+//
+// It is Finish without the frame: the caller decides the width and the moment.
+func (r *Renderer) FinishStream() {
+	if r == nil {
+		return
+	}
+	r.normed.WriteString(r.norm.flush())
+	r.source = r.normed.String()
+}
