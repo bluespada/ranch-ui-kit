@@ -84,10 +84,12 @@ type App struct {
 	theme  *ranch.Store[int]
 	// run bumps when r restarts the stream, so the frame rebuilds with the new
 	// start time.
-	run   *ranch.Store[int]
-	start time.Time
-	names []string
-	doc   components.Markdown
+	run    *ranch.Store[int]
+	scroll *ranch.Store[int]
+	start  time.Time
+	names  []string
+	doc    components.Markdown
+	inline bool
 }
 
 // NewApp returns the application at the slowest speed with the opacity
@@ -98,6 +100,7 @@ func NewApp() *App {
 		effect: ranch.NewStore(0),
 		theme:  ranch.NewStore(0),
 		run:    ranch.NewStore(0),
+		scroll: ranch.NewStore(0),
 		start:  time.Now(),
 	}
 	app.doc.Content = document
@@ -122,6 +125,7 @@ func (app *App) OnKey(key ranch.Key) bool {
 		uikit.SetTheme(app.names[app.theme.Get()])
 	case 'r':
 		app.start = time.Now()
+		app.scroll.Set(0)
 		app.run.Update(func(run *int) { *run++ })
 	case ranch.KeyQ, ranch.KeyEsc:
 		ranch.Quit()
@@ -146,12 +150,30 @@ func (app *App) Render() ranch.Element {
 	// The frame is parsed into elements at the width they are laid out in: the
 	// terminal minus the column padding (left 2 + right 2).
 	width := max(ranch.TerminalSize().Width-4, 1)
-	return ranch.Box{
-		Style: ranch.BoxStyle{
-			Flex:    ranch.StyleFlexCol,
-			Gap:     1,
-			Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	size := ranch.TerminalSize()
+	root := ranch.BoxStyle{
+		Flex:    ranch.StyleFlexCol,
+		Gap:     1,
+		Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	}
+	if !app.inline {
+		root.Height = size.Height
+	}
+	scroll := ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+		Children: []ranch.Element{
+			ranch.ScrollView{
+				Offset: app.scroll,
+				Child: &components.Tick{
+					Start:   app.start,
+					UntilMs: md.StreamMs(speed),
+					Build:   func(tMs int) ranch.Element { return md.Frame(width, tMs, speed) },
+				},
+			},
 		},
+	}
+	return ranch.Box{
+		Style: root,
 		Children: []ranch.Element{
 			ranch.Box{
 				Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Justify: ranch.JustifySpaceBetween},
@@ -160,11 +182,7 @@ func (app *App) Render() ranch.Element {
 					ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: fmt.Sprintf("%s (%d/%d) · %d t/s · %s", theme.Name(), themeIndex+1, len(app.names), speed, md.Effect)},
 				},
 			},
-			&components.Tick{
-				Start:   app.start,
-				UntilMs: md.StreamMs(speed),
-				Build:   func(tMs int) ranch.Element { return md.Frame(width, tMs, speed) },
-			},
+			scroll,
 			components.Hints{
 				Style: colors.StreamStyle(),
 				Items: []components.KeyHint{
@@ -187,6 +205,7 @@ func main() {
 		mode = ranch.InlineRenderer
 	}
 	app := NewApp()
+	app.inline = *inline
 	provider, err := uikit.MaterialKit(app, uikit.Options{
 		Themes:       themes.All(),
 		DefaultTheme: "default",

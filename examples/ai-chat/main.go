@@ -111,9 +111,11 @@ type App struct {
 	theme *ranch.Store[int]
 	// run bumps when r replays the transcript, so the frame rebuilds with the
 	// new start time.
-	run   *ranch.Store[int]
-	start time.Time
-	names []string
+	run    *ranch.Store[int]
+	follow *components.Follower
+	start  time.Time
+	names  []string
+	inline bool
 }
 
 // OnMount starts the transcript when the application mounts.
@@ -130,6 +132,7 @@ func (app *App) OnKey(key ranch.Key) bool {
 		uikit.SetTheme(app.names[app.theme.Get()])
 	case ranch.KeyR:
 		app.start = time.Now()
+		app.follow.Pin()
 		app.run.Update(func(run *int) { *run++ })
 	case ranch.KeyQ, ranch.KeyEsc:
 		ranch.Quit()
@@ -148,19 +151,20 @@ func (app *App) Render() ranch.Element {
 	transition := uikit.UseTransition()
 	stream := colors.StreamStyle()
 	themeName := theme.Name()
+	size := ranch.TerminalSize()
 	return &components.Tick{
 		Start:   app.start,
 		UntilMs: tickEnd * frameTickMs,
 		Build: func(tMs int) ranch.Element {
 			tick := min(tMs/frameTickMs, tickEnd)
-			return app.transcript(themeName, colors, stream, themeIndex, transition, tick, tMs)
+			return app.transcript(themeName, colors, stream, themeIndex, transition, tick, tMs, size)
 		},
 	}
 }
 
 // transcript builds the transcript at tick, with tMs milliseconds since the
 // transcript started.
-func (app *App) transcript(themeName string, colors uikit.Colors, stream components.TextStyle, themeIndex int, transition uikit.Transition, tick, tMs int) ranch.Element {
+func (app *App) transcript(themeName string, colors uikit.Colors, stream components.TextStyle, themeIndex int, transition uikit.Transition, tick, tMs int, size ranch.Size) ranch.Element {
 	rows := make([]ranch.Element, 0, len(toolCalls)+5)
 	rows = append(rows, app.header(colors, themeName, themeIndex, transition, tick))
 	if tick >= tickUser {
@@ -177,21 +181,50 @@ func (app *App) transcript(themeName string, colors uikit.Colors, stream compone
 	if tick >= tickAnswer {
 		rows = append(rows, answerMessage(colors, stream, rowMs(tMs, tickAnswer), tick))
 	}
-	rows = append(rows, components.Hints{
+	root := ranch.BoxStyle{
+		Flex:    ranch.StyleFlexCol,
+		Gap:     1,
+		Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	}
+	// The alternate screen fills the terminal so the transcript clips inside a
+	// bounded viewport. Inline drawing leaves the height to the content.
+	if !app.inline {
+		root.Height = size.Height
+	}
+	hints := components.Hints{
 		Style: stream,
 		Items: []components.KeyHint{
 			{Key: "space", Label: "theme"},
 			{Key: "r", Label: "replay"},
 			{Key: "q", Label: "quit"},
 		},
-	})
-	return ranch.Box{
-		Style: ranch.BoxStyle{
-			Flex:    ranch.StyleFlexCol,
-			Gap:     1,
-			Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
-		},
+	}
+	content := ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
 		Children: rows,
+	}
+	constraints := ranch.Constraints{MaxWidth: max(size.Width-4, 1)}
+	contentHeight := content.Measure(constraints).Height
+	hintsHeight := hints.Measure(constraints).Height
+	// The transcript shows what the root leaves after its vertical padding, the
+	// gap, and the hints row. Inline drawing paints the whole transcript.
+	viewport := max(size.Height-3-hintsHeight, 0)
+	if app.inline {
+		viewport = contentHeight
+	}
+	app.follow.Follow(contentHeight, viewport)
+	scroll := ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+		Children: []ranch.Element{
+			ranch.ScrollView{
+				Offset: app.follow.Offset,
+				Child:  content,
+			},
+		},
+	}
+	return ranch.Box{
+		Style:    root,
+		Children: []ranch.Element{scroll, hints},
 	}
 }
 
@@ -382,7 +415,7 @@ func playhead(tick int) string {
 
 // newApp builds the app and the MaterialKit provider around it.
 func newApp() (ranch.Component, *App, error) {
-	app := &App{theme: ranch.NewStore(0), run: ranch.NewStore(0), start: time.Now()}
+	app := &App{theme: ranch.NewStore(0), run: ranch.NewStore(0), follow: components.NewFollower(ranch.NewStore(0)), start: time.Now()}
 	provider, err := uikit.MaterialKit(app, uikit.Options{
 		Themes:               themes.All(),
 		DefaultTheme:         "default",
@@ -406,11 +439,12 @@ func main() {
 	if *inline {
 		mode = ranch.InlineRenderer
 	}
-	provider, _, err := newApp()
+	provider, app, err := newApp()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ai-chat:", err)
 		os.Exit(1)
 	}
+	app.inline = *inline
 
 	render, err := ranch.New(ranch.Options{
 		ScreenMode:   mode,

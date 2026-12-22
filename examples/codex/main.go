@@ -43,10 +43,6 @@ const (
 	tickCommandDone = 55
 	tickAnswer      = tickCommandDone
 
-	// bottomOffset pins the transcript to the newest row. The engine clamps
-	// the stored offset to the content extent on paint.
-	bottomOffset = 1 << 20
-
 	// pulseFrames is the number of frames in the Working pulse.
 	pulseFrames = 24
 
@@ -220,13 +216,13 @@ func (c *streamSlot) frame(theme string, config components.Text, index int, sett
 type App struct {
 	store  *ranch.Store[state]
 	theme  *ranch.Store[int]
-	scroll *ranch.Store[int]
+	follow *components.Follower
 	names  []string
 	dir    string
 	done   chan struct{}
 	answer streamSlot
-	// inline reports inline drawing. The root then sizes to its content
-	// instead of the terminal, so inline frames do not reserve the screen.
+	// inline reports inline drawing. The root then leaves the height to the
+	// content, so an inline frame reserves no rows.
 	inline bool
 }
 
@@ -339,7 +335,7 @@ func (app *App) submit() bool {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
 	})
-	app.scroll.Set(bottomOffset)
+	app.follow.Pin()
 	app.startTimeline()
 	return true
 }
@@ -466,7 +462,7 @@ func (app *App) appendInfo(prompt, note string) {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
 	})
-	app.scroll.Set(bottomOffset)
+	app.follow.Pin()
 }
 
 // cycleTheme moves to the next theme and hands it to MaterialKit.
@@ -553,7 +549,7 @@ func (app *App) advance(tick int) (finished bool) {
 		if !approve {
 			return true
 		}
-		app.scroll.Set(bottomOffset)
+		app.follow.Pin()
 		return false
 	case phaseCommand:
 		if tick < tickCommandDone {
@@ -585,7 +581,7 @@ func (app *App) advance(tick int) (finished bool) {
 			t.Phase = phaseDone
 			t.At = time.Now().Format("15:04")
 		})
-		app.scroll.Set(bottomOffset)
+		app.follow.Pin()
 		return true
 	}
 	return false
@@ -632,7 +628,7 @@ func (app *App) resolveApproval(choice int) {
 		resumed = true
 	})
 	if resumed {
-		app.scroll.Set(bottomOffset)
+		app.follow.Pin()
 		app.startTimeline()
 	}
 }
@@ -650,66 +646,60 @@ func (app *App) Render() ranch.Element {
 
 	rows := app.transcript(s, themeName, themeIndex, colors, stream)
 
-	// The root fills the terminal so the transcript's ScrollView gets a bounded
-	// height to clip to and the composer stays at the bottom. The size comes
-	// from the frame rather than the measure constraints because the engine
-	// measures the root unbounded to learn the page height for scrolling; a
-	// height that followed those constraints would grow with the transcript.
 	size := ranch.TerminalSize()
-	children := []ranch.Element{app.transcriptView(rows)}
-	if !approving {
-		if menu := slashMenu(s.Draft, colors); menu != nil {
-			children = append(children, menu)
-		}
-	}
-	// Codex renders the approval menu in the bottom pane in place of the
-	// composer; the composer band and the footer sit against each other, and
-	// the root gap only separates the transcript from the bottom block.
-	var bottom []ranch.Element
+	var under []ranch.Element
 	if approving {
-		bottom = []ranch.Element{approvalView(s, colors)}
+		under = []ranch.Element{approvalView(s, colors)}
 	} else {
-		bottom = []ranch.Element{
+		if menu := slashMenu(s.Draft, colors); menu != nil {
+			under = append(under, menu)
+		}
+		under = append(under,
 			app.composerView(s, colors),
 			app.footer(colors, threadTitle(s), busy),
-		}
+		)
 	}
-	children = append(children, ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
-		Children: bottom,
-	})
+	bottom := ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
+		Children: under,
+	}
+	content := ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
+		Children: rows,
+	}
+	constraints := ranch.Constraints{MaxWidth: size.Width}
+	contentHeight := content.Measure(constraints).Height
+	bottomHeight := bottom.Measure(constraints).Height
+	viewport := max(size.Height-2-bottomHeight, 0)
+	if app.inline {
+		viewport = contentHeight
+	}
+	app.follow.Follow(contentHeight, viewport)
 	root := ranch.BoxStyle{
 		Flex:    ranch.StyleFlexCol,
 		Gap:     1,
 		Width:   size.Width,
 		Padding: ranch.Padding{Top: 1},
 	}
-	// The alternate screen owns the whole viewport, so the root fills it and
-	// the transcript's ScrollView clips inside. Inline drawing has no viewport
-	// to fill: leave the height to the content and let the terminal scroll it.
+	// The alternate screen fills the terminal so the transcript clips inside a
+	// bounded viewport. Inline drawing leaves the height to the content.
 	if !app.inline {
 		root.Height = size.Height
 	}
 	return ranch.Box{
 		Style:    root,
-		Children: children,
+		Children: []ranch.Element{transcriptScroll(content, app.follow.Offset), bottom},
 	}
 }
 
-// transcriptView clips the transcript into the space between the top of the
-// screen and the composer. The scroll store keeps it pinned to the newest row;
-// the engine clamps it to the content extent on paint. Codex draws no
-// scrollbar, so the style leaves ScrollBar at ScrollBarNone.
-func (app *App) transcriptView(rows []ranch.Element) ranch.Element {
-	content := ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
-		Children: rows,
-	}
+// transcriptScroll clips the transcript into the space the root leaves above
+// the bottom block.
+func transcriptScroll(content ranch.Element, offset *ranch.Store[int]) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 		Children: []ranch.Element{
 			ranch.ScrollView{
-				Offset: app.scroll,
+				Offset: offset,
 				Child:  content,
 			},
 		},
@@ -1269,7 +1259,7 @@ func newApp() (ranch.Component, *App, error) {
 	app := &App{
 		store:  ranch.NewStore(state{}),
 		theme:  ranch.NewStore(0),
-		scroll: ranch.NewStore(bottomOffset),
+		follow: components.NewFollower(ranch.NewStore(0)),
 		dir:    currentDir(),
 	}
 	provider, err := uikit.MaterialKit(app, uikit.Options{

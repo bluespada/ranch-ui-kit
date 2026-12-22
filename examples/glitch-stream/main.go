@@ -24,8 +24,9 @@ const lorem = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do "
 
 // App is the application component.
 type App struct {
-	store *ranch.Store[int]
-	text  components.Text
+	store  *ranch.Store[int]
+	text   components.Text
+	inline bool
 }
 
 // NewApp returns the application at the slowest speed.
@@ -60,18 +61,29 @@ func (app *App) OnKey(key ranch.Key) bool {
 // Render implements ranch.Component.
 func (app *App) Render() ranch.Element {
 	index := ranch.Use(app.store, func(index *int) int { return *index })
-	return ranch.Box{
-		Style: ranch.BoxStyle{
-			Flex:    ranch.StyleFlexCol,
-			Gap:     1,
-			Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	size := ranch.TerminalSize()
+	root := ranch.BoxStyle{
+		Flex:    ranch.StyleFlexCol,
+		Gap:     1,
+		Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	}
+	if !app.inline {
+		root.Height = size.Height
+	}
+	scroll := ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+		Children: []ranch.Element{
+			ranch.ScrollView{Child: app.text.Animate(index)},
 		},
+	}
+	return ranch.Box{
+		Style: root,
 		Children: []ranch.Element{
 			ranch.Text{
 				Style: ranch.TextStyle{Bold: true, Color: ranch.ColorBrightCyan},
 				Child: "glitch-stream",
 			},
-			app.text.Animate(index),
+			scroll,
 			ranch.Text{
 				Style: ranch.TextStyle{Dim: true},
 				Child: "space speed · q quits",
@@ -98,7 +110,9 @@ func main() {
 	}
 	defer render.Close()
 
-	if err := render.Render(NewApp()); err != nil {
+	app := NewApp()
+	app.inline = *inline
+	if err := render.Render(app); err != nil {
 		fmt.Fprintln(os.Stderr, "glitch-stream:", err)
 		os.Exit(1)
 	}

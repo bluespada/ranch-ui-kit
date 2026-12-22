@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/bluespada/ranch"
+	"github.com/bluespada/ranch-ui-kit/components"
 	"github.com/bluespada/ranch/pkg/rentest"
 )
 
@@ -272,7 +273,7 @@ func TestCodexTallTranscriptClipsAndFollows(t *testing.T) {
 func TestAdvanceTimelinePhases(t *testing.T) {
 	app := &App{
 		store:  ranch.NewStore(state{Turns: []turn{{Prompt: "hi", Phase: phaseWorking}}}),
-		scroll: ranch.NewStore(bottomOffset),
+		follow: components.NewFollower(ranch.NewStore(0)),
 	}
 	if app.advance(1) {
 		t.Fatal("advance(1) = true, want the timeline to keep running")

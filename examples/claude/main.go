@@ -40,9 +40,6 @@ const (
 	// answerRate is the streaming answer speed in runes per second.
 	answerRate = 120
 
-	// bottomOffset pins the transcript to the newest row.
-	bottomOffset = 1 << 20
-
 	// composerMaxLines bounds the visible rows of the multiline composer.
 	composerMaxLines = 6
 
@@ -169,12 +166,12 @@ type state struct {
 type App struct {
 	store  *ranch.Store[state]
 	theme  *ranch.Store[int]
-	scroll *ranch.Store[int]
+	follow *components.Follower
 	names  []string
 	dir    string
 	start  time.Time
-	// inline reports inline drawing. The root then sizes to its content instead
-	// of the terminal, so inline frames do not reserve the screen.
+	// inline reports inline drawing. The root then leaves the height to the
+	// content, so an inline frame reserves no rows.
 	inline bool
 }
 
@@ -299,7 +296,7 @@ func (app *App) submit() bool {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
 	})
-	app.scroll.Set(bottomOffset)
+	app.follow.Pin()
 	return true
 }
 
@@ -367,7 +364,7 @@ func (app *App) runCommand(draft string) bool {
 			s.Draft = ""
 			s.Cursor = ranch.InputCursor{}
 		})
-		app.scroll.Set(bottomOffset)
+		app.follow.Pin()
 		return true
 	case "/help":
 		var b strings.Builder
@@ -415,7 +412,7 @@ func (app *App) appendInfo(prompt, note string) {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
 	})
-	app.scroll.Set(bottomOffset)
+	app.follow.Pin()
 }
 
 // Render implements ranch.Component. While a turn runs the transcript renders
@@ -445,44 +442,54 @@ func (app *App) Render() ranch.Element {
 // view lays out the transcript, slash menu, composer, and footer.
 func (app *App) view(s state, colors uikit.Colors, tMs int, size ranch.Size) ranch.Element {
 	rows := app.transcript(s, colors, tMs, size.Width)
-	children := []ranch.Element{app.transcriptView(rows)}
-	if menu := slashMenu(s.Draft, colors); menu != nil {
-		children = append(children, menu)
-	}
-	children = append(children, ranch.Box{
+	under := []ranch.Element{ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol},
 		Children: []ranch.Element{
 			app.composerView(s, colors),
 			app.footerView(s, colors),
 		},
-	})
+	}}
+	if menu := slashMenu(s.Draft, colors); menu != nil {
+		under = append([]ranch.Element{menu}, under...)
+	}
+	bottom := ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
+		Children: under,
+	}
+	content := ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
+		Children: rows,
+	}
+	constraints := ranch.Constraints{MaxWidth: size.Width}
+	contentHeight := content.Measure(constraints).Height
+	bottomHeight := bottom.Measure(constraints).Height
+	viewport := max(size.Height-2-bottomHeight, 0)
+	if app.inline {
+		viewport = contentHeight
+	}
+	app.follow.Follow(contentHeight, viewport)
 	root := ranch.BoxStyle{
 		Flex:    ranch.StyleFlexCol,
 		Gap:     1,
 		Width:   size.Width,
 		Padding: ranch.Padding{Top: 1},
 	}
-	// The alternate screen owns the whole viewport, so the root fills it and
-	// the transcript's ScrollView clips inside. Inline drawing has no viewport
-	// to fill: leave the height to the content and let the terminal scroll it.
+	// The alternate screen fills the terminal so the transcript clips inside a
+	// bounded viewport. Inline drawing leaves the height to the content.
 	if !app.inline {
 		root.Height = size.Height
 	}
-	return ranch.Box{Style: root, Children: children}
+	return ranch.Box{Style: root, Children: []ranch.Element{transcriptScroll(content, app.follow.Offset), bottom}}
 }
 
-// transcriptView clips the transcript into the space between the top of the
-// screen and the composer. The scroll store keeps it pinned to the newest row.
-func (app *App) transcriptView(rows []ranch.Element) ranch.Element {
-	content := ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
-		Children: rows,
-	}
+// transcriptScroll clips the transcript into the space the root leaves above
+// the bottom block.
+func transcriptScroll(content ranch.Element, offset *ranch.Store[int]) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 		Children: []ranch.Element{
 			ranch.ScrollView{
-				Offset: app.scroll,
+				Offset: offset,
 				Child:  content,
 			},
 		},
@@ -944,7 +951,7 @@ func newApp() (ranch.Component, *App, error) {
 	app := &App{
 		store:  ranch.NewStore(state{}),
 		theme:  ranch.NewStore(0),
-		scroll: ranch.NewStore(bottomOffset),
+		follow: components.NewFollower(ranch.NewStore(0)),
 		dir:    currentDir(),
 		start:  time.Now(),
 	}
