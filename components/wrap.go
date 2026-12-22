@@ -12,8 +12,8 @@ type styledRune struct {
 
 // wordWrap draws styled runes wrapped at word boundaries to the width it is
 // given. ranch.Spans breaks a line at the cell that overflows, which splits
-// words in half; wordWrap keeps words whole and only splits a word longer than
-// a full line.
+// words in half; wordWrap keeps words whole and clips a word wider than a full
+// line at the line edge.
 type wordWrap struct {
 	cells []styledRune
 }
@@ -138,14 +138,17 @@ func wrapCells(cells []styledRune, width int) [][]styledRune {
 			lineUsed += wordWidth + spaceWidth
 			continue
 		}
+		// A word wider than the line is clipped at the width instead of split
+		// inside the word.
 		for _, cell := range word {
 			cellWidth := ranch.RuneWidth(cell.r)
-			if lineUsed > 0 && lineUsed+cellWidth > width {
-				flush()
+			if lineUsed+cellWidth > width {
+				break
 			}
 			line = append(line, cell)
 			lineUsed += cellWidth
 		}
+		flush()
 	}
 	flush()
 	return lines

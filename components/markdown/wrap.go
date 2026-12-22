@@ -127,14 +127,11 @@ func bareSpace(clusters []cluster, line string, i int) bool {
 // isWordRune reports the characters a punct break may sit before.
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// breakAfter mirrors the renderer break rule: a cut may follow a
-// punctuation run when a letter comes next, or when a digit comes next
-// and a digit precedes the run, unless the punctuation is number
-// formatting or an opening bracket. So foo/bar and 555-0101 split, while
-// $145,000 and 3.14 stay whole, and a bracket keeps its word: textwrap
-// renders the renderer through unicode-linebreak, whose LB14 forbids that
-// cut, so the bracket clause is parity with the reference rather than
-// local taste.
+// breakAfter reports whether a break may follow a punctuation run when a
+// letter comes next, or when a digit comes next and a digit precedes the run,
+// unless the punctuation is number formatting or an opening bracket. So
+// foo/bar and 555-0101 split, while $145,000 and 3.14 stay whole, and a
+// bracket keeps its word.
 func breakAfter(next rune, digitBefore bool, lastPunct rune) bool {
 	if isOpenBracket(lastPunct) {
 		return false
@@ -197,16 +194,15 @@ func spanAt(spans []clusterSpan, cut int) (clusterSpan, bool) {
 	return clusterSpan{}, false
 }
 
-// segmentEnd returns the exclusive cluster index the next line keeps.
-// The line packs words greedily: when the cell limit lands at a word
-// boundary the line simply fills, and when it lands mid-word the cut
-// backs up to the last boundary that fits, which is what makes a path
-// split at a slash instead of at an arbitrary cell. A URL moves whole
-// to the next line only while it fits that line's budget: keeping an
-// overlong URL whole would push the row past the frame width, where its
-// tail is neither visible nor copyable, so it breaks at the boundary
-// instead.
-func segmentEnd(clusters []cluster, urls []clusterSpan, start, limit int) int {
+// segmentEnd returns the exclusive cluster index the next line displays and the
+// exclusive cluster index the next line starts reading after. The line packs
+// words greedily: when the cell limit lands at a word boundary the line simply
+// fills, and when it lands mid-word the cut backs up to the last boundary that
+// fits, which is what makes a path split at a slash instead of at an arbitrary
+// cell. A URL moves whole to the next line only while it fits that line's
+// budget. A token with no boundary inside the limit is clipped at the limit
+// instead of split mid-word, and the rest of the token is consumed with it.
+func segmentEnd(clusters []cluster, urls []clusterSpan, start, limit int) (int, int) {
 	w := 0
 	i := start
 	for i < len(clusters) {
@@ -219,17 +215,17 @@ func segmentEnd(clusters []cluster, urls []clusterSpan, start, limit int) int {
 	}
 	hard := i
 	if hard <= start {
-		return start + 1
+		return start + 1, start + 1
 	}
 	if hard >= len(clusters) {
-		return len(clusters)
+		return len(clusters), len(clusters)
 	}
 	for _, u := range urls {
 		if u.start >= start && u.start < hard && u.end > hard {
 			if urlFits(u, start, limit) {
-				return u.end
+				return u.end, u.end
 			}
-			return hard
+			return hard, u.end
 		}
 	}
 	spaceCut, punctCut := -1, -1
@@ -267,15 +263,45 @@ func segmentEnd(clusters []cluster, urls []clusterSpan, start, limit int) int {
 	if best > start {
 		if _, inURL := spanAt(urls, best); !inURL {
 			if best >= hard {
-				return hard
+				return hard, hard
 			}
-			return best
+			return best, best
 		}
 	}
 	if u, inURL := spanAt(urls, hard); inURL && urlFits(u, start, limit) {
-		return u.end
+		return u.end, u.end
 	}
-	return hard
+	if clusters[hard].r != ' ' && clusters[hard-1].r != ' ' {
+		// A token wider than the line is clipped at the limit, and the rest of
+		// the token is dropped so it is never split across lines.
+		return hard, nextBoundary(clusters, hard)
+	}
+	return hard, hard
+}
+
+// nextBoundary returns the first cluster index at or after from where a line
+// may break: a space, or a punctuation boundary that breakAfter allows.
+func nextBoundary(clusters []cluster, from int) int {
+	punctEnd, prevPunct, digitBefore := -1, rune(0), false
+	for j := from; j < len(clusters); j++ {
+		r := clusters[j].r
+		switch {
+		case r == ' ':
+			return j
+		case isWordRune(r):
+			if punctEnd == j && breakAfter(r, digitBefore, prevPunct) {
+				return j
+			}
+			punctEnd, prevPunct, digitBefore = -1, 0, false
+		default:
+			if punctEnd == -1 {
+				digitBefore = j > 0 && unicode.IsDigit(clusters[j-1].r)
+			}
+			punctEnd = j + 1
+			prevPunct = r
+		}
+	}
+	return len(clusters)
 }
 
 // urlFits reports whether the part of a URL at or after start fits the
@@ -339,7 +365,7 @@ func wrapHang(line string, width, hang int) []string {
 		if limit < 1 {
 			limit = 1
 		}
-		end := segmentEnd(clusters, urls, start, limit)
+		end, consumed := segmentEnd(clusters, urls, start, limit)
 		cut := byteAt(clusters, line, end)
 		head := line[begin:cut]
 		// A style or a hyperlink still open at the cut belongs to the text
@@ -352,7 +378,7 @@ func wrapHang(line string, width, hang int) []string {
 		head += state.closeStyle()
 		carry = state.reopenStyle()
 		out = append(out, prefix+head)
-		next, nextByte := skipSpaces(clusters, line, end)
+		next, nextByte := skipSpaces(clusters, line, consumed)
 		if next <= start {
 			break
 		}
@@ -365,19 +391,17 @@ func wrapHang(line string, width, hang int) []string {
 	return out
 }
 
-// tabStop is the spaces one tab becomes. the renderer expands tabs with a plain replace
-// at a configured width whose default is four, so a tab is four spaces regardless of
-// the column it sits at, and the port keeps that rule rather than a column-aware
-// advance to the next stop.
+// tabStop is the spaces one tab becomes. A tab is four spaces regardless of
+// the column it sits at.
 const tabStop = 4
 
-// ExpandTabs replaces every tab with tabStop spaces. It is the port of the renderer
-// expand_tabs, which expands text before it is measured: ratatui drops a cluster
-// holding a control character, so a tab left in the text is deleted rather than drawn,
-// and every width measurement in the pipeline counts a tab as no width at all.
-// Expanding before the wrap is what keeps tab-indented code, the shape gofmt writes,
-// at the columns it was written at, so an overflowing line folds under its indentation
-// rather than back to column zero.
+// ExpandTabs replaces every tab with tabStop spaces. It expands text before it
+// is measured because the width pipeline drops a cluster holding a control
+// character, so a tab left in the text is deleted rather than drawn, and every
+// width measurement counts a tab as no width at all. Expanding before the wrap
+// keeps tab-indented code, the shape gofmt writes, at the columns it was
+// written at, so an overflowing line folds under its indentation rather than
+// back to column zero.
 func ExpandTabs(s string) string {
 	if !strings.ContainsRune(s, '\t') {
 		return s
