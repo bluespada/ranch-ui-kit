@@ -38,19 +38,19 @@ func (h Hints) tree() ranch.Element {
 	for i, item := range h.Items {
 		cap := ranch.Box{
 			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Padding: ranch.Padding{Left: 1, Right: 1}, Background: style.Muted},
-			Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: style.Background}, Child: item.Key}},
+			Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: style.Background, Background: style.Muted}, Child: item.Key}},
 		}
 		children := []ranch.Element{cap}
 		if item.Label != "" {
 			children = append(children, ranch.Text{Style: ranch.TextStyle{Color: style.Muted}, Child: item.Label})
 		}
 		items[i] = ranch.Box{
-			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow},
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
 			Children: children,
 		}
 	}
-	return ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 2},
+	return ranch.Wrap{
+		Gap:      2,
 		Children: items,
 	}
 }

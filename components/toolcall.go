@@ -59,8 +59,8 @@ func (t ToolCall) tree() ranch.Element {
 		})
 	}
 	rows := []ranch.Element{
-		ranch.Box{
-			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1, Align: ranch.AlignStart},
+		ranch.Wrap{
+			Gap:      1,
 			Children: header,
 		},
 	}

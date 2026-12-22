@@ -107,8 +107,8 @@ func (t Tabs) tree() ranch.Element {
 		}
 		buttons[i] = button
 	}
-	children := []ranch.Element{ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
+	children := []ranch.Element{ranch.Wrap{
+		Gap:      1,
 		Children: buttons,
 	}}
 	if t.Active >= 0 && t.Active < len(t.Tabs) && t.Tabs[t.Active].Content != nil {
@@ -132,7 +132,7 @@ func (t Tabs) tabButton(tab Tab, active bool, style TextStyle) ranch.Box {
 		switch {
 		case active && !tab.Disabled:
 			box.Background = style.Bar
-			text = ranch.TextStyle{Color: style.Background, Bold: true}
+			text = ranch.TextStyle{Color: style.Background, Background: style.Bar, Bold: true}
 		case tab.Disabled:
 			text.Color = style.Muted
 		}

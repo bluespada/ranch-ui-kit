@@ -43,7 +43,7 @@ func (b Badge) tree() ranch.Element {
 			Background: background,
 		},
 		Children: []ranch.Element{
-			ranch.Text{Style: ranch.TextStyle{Color: label, Bold: true}, Child: b.Text},
+			ranch.Text{Style: ranch.TextStyle{Color: label, Background: background, Bold: true}, Child: b.Text},
 		},
 	}
 }
