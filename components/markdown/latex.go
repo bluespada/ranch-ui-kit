@@ -160,10 +160,10 @@ func findCheckpointText(text string) int {
 		body := strings.TrimLeft(line, " \t")
 		end := offset + len(line)
 		terminated := end < len(text) && text[end] == '\n'
-		// hasBlankAfter is the renderer has_blank_line_after: the first non-blank byte
-		// past the block end must be a newline. A block whose text ends at the
-		// buffer end, or whose blank separator has no content after it yet, is
-		// not closed: the next delta may still continue it.
+		// hasBlankAfter reports whether the first non-blank byte past the block
+		// end is a newline. A block whose text ends at the buffer end, or whose
+		// blank separator has no content after it yet, is not closed: the next
+		// delta may still continue it.
 		hasBlankAfter := blankAfter(text, end)
 		switch {
 		case inFence:
@@ -204,8 +204,7 @@ func findCheckpointText(text string) int {
 		case terminated && i+1 < len(lines) && lines[i+1] == "" && hasBlankAfter:
 			// A top-level line whose block the source already closed, which only a blank
 			// line below it proves. The offset is the block's own last byte, before its
-			// newline, so the newline and the blank line after it stay in the tail. This is
-			// the renderer cp_byte, the block's end and not the start of the next block.
+			// newline, so the newline and the blank line after it stay in the tail.
 			//
 			// A source that ends without a blank line has not closed its last block. The
 			// last line of a paragraph mid-stream looks like a complete one, and freezing
@@ -221,12 +220,11 @@ func findCheckpointText(text string) int {
 	return best
 }
 
-// blankAfter is the renderer has_blank_line_after: starting just past the
-// block's own trailing newline, the first byte that is not a space or
-// tab must be another newline. end is the block's last content byte,
-// so the scan starts at end+1 to step over the newline the block
-// consumed. It proves a blank line separator follows the block,
-// rather than the buffer simply ending there.
+// blankAfter reports whether the first byte past the block's own trailing
+// newline that is not a space or tab is another newline. end is the block's
+// last content byte, so the scan starts at end+1 to step over the newline the
+// block consumed. It proves a blank line separator follows the block, rather
+// than the buffer simply ending there.
 func blankAfter(text string, end int) bool {
 	i := end + 1
 	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {

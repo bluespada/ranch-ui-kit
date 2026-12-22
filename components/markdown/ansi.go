@@ -1,5 +1,5 @@
-// This file converts the renderer's ANSI-styled lines into ranch spans, so a
-// ranch element can draw them without parsing escapes at paint time.
+// This file converts ANSI-styled lines into ranch spans, so a ranch
+// element can draw them without parsing escapes at paint time.
 package markdown
 
 import (
@@ -10,7 +10,7 @@ import (
 )
 
 // Spans converts one ANSI-styled line into ranch spans. It understands the SGR
-// subset the renderer emits (colors, bold, dim, italic, underline, reverse,
+// subset this package emits (colors, bold, dim, italic, underline, reverse,
 // strike) and OSC 8 hyperlinks; any other escape sequence is skipped.
 func Spans(line string) []ranch.Span {
 	var spans []ranch.Span

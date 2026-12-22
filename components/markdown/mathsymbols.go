@@ -139,9 +139,9 @@ var latexSpacingPunctNegative = map[byte]bool{
 	'!': true,
 }
 
-// latexSpaceCommands maps a named spacing command to its width in spaces. The widths are the
-// reference implementation's: quad is an em, qquad two, and the negative commands contribute
-// nothing so that a tight expression stays tight.
+// latexSpaceCommands maps a named spacing command to its width in spaces. quad
+// is an em, qquad two, and the negative commands contribute nothing so that a
+// tight expression stays tight.
 var latexSpaceCommands = map[string]int{
 	"space": 1, "thinspace": 1, "medspace": 1, "thickspace": 1, "enspace": 1,
 	"quad": 2, "qquad": 4,

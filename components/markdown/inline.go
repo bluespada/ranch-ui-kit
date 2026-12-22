@@ -300,7 +300,7 @@ func mergeAdjacentText(n ast.Node) {
 // single Text node with a widened segment. A node that ends a line is
 // never folded, neither as the anchor nor as the sibling: the merged
 // node keeps the anchor's flags, so folding would drop the break
-// marker the renderer reads to fold a paragraph back into one space.
+// marker that folds a paragraph back into one space.
 func mergeTextChildren(parent ast.Node) {
 	for child := parent.FirstChild(); child != nil; {
 		anchor, ok := child.(*ast.Text)
@@ -333,11 +333,10 @@ func segmentText(seg gtext.Segment, src []byte) string {
 
 // decodeText resolves one text node's source segment: goldmark hands the
 // raw bytes, so the backslash escapes CommonMark defines are unescaped
-// here and the character references are resolved after, in the order the
-// library's own renderer uses. A raw segment is written through, because
-// it is literal by construction. Unescaping only touches ASCII
-// punctuation, so a literal backslash-n stays the two characters the
-// author typed.
+// here and the character references are resolved after. A raw segment is
+// written through, because it is literal by construction. Unescaping only
+// touches ASCII punctuation, so a literal backslash-n stays the two
+// characters the author typed.
 func decodeText(n *ast.Text, src []byte) string {
 	value := n.Value(src)
 	if n.IsRaw() {
@@ -369,8 +368,8 @@ func unescapeText(s string) string {
 }
 
 // decodeEntities resolves character references in one text run so an
-// entity renders as its character instead of leaking source bytes,
-// matching the renderer entity pass. A code span never takes this path.
+// entity renders as its character instead of leaking source bytes. A code
+// span never takes this path.
 func decodeEntities(s string) string {
 	if !strings.ContainsRune(s, '&') {
 		return s

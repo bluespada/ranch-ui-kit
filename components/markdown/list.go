@@ -11,8 +11,8 @@ import (
 
 // emitList renders ordered, unordered, and task lists with a
 // two-space indent per nesting level. Markers paint in the muted
-// list color like the renderer list_item; task boxes use the
-// checked color or the dimmed unchecked color.
+// list color. Task boxes use the checked color or the dimmed
+// unchecked color.
 func (e *emitter) emitList(n *ast.List, depth int) {
 	index := n.Start
 	for item := n.FirstChild(); item != nil; item = item.NextSibling() {
@@ -226,10 +226,9 @@ func plainPrefix(prefix string, depth int) string {
 
 // emitNested renders a block nested inside a list item. A nested list
 // indents through its own depth prefix and a code block renders at the
-// body column with no leftover indentation, both matching the renderer;
-// every other block indents by two spaces per depth and wraps its
-// content to the cells that indent leaves, so the padded line still
-// fits the frame.
+// body column with no leftover indentation. Every other block indents by
+// two spaces per depth and wraps its content to the cells that indent
+// leaves, so the padded line still fits the frame.
 func (e *emitter) emitNested(n ast.Node, depth int) {
 	// A nested code block keeps the separator the top-level path gives it: its
 	// fence markers are hidden too, so without the blank the code reads as part

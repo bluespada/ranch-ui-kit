@@ -96,9 +96,9 @@ func (e *emitter) recordBlock(info string, body []string, from int) {
 }
 
 // codeLine paints one code body line in the code block color. The
-// block surface is the overlay the renderer paints over the block's
-// whole line range afterwards, so no code line carries a background
-// of its own and an empty body line stays empty.
+// block surface paints over the block's whole line range afterwards,
+// so no code line carries a background of its own and an empty body
+// line stays empty.
 func (e *emitter) codeLine(text string) string {
 	return e.resolved.codeBlock.Styled(text)
 }
@@ -126,8 +126,7 @@ const mermaidInfo = "mermaid"
 // emitMermaid draws a claimed mermaid fence. The diagram renderer owns
 // the whole block: it draws Unicode art for a diagram it understands and
 // keeps the source in a framed box otherwise, including the too-wide and
-// over-cap cases. A blank body falls back to a code block, which is what
-// the renderer does when the renderer declines the block.
+// over-cap cases. A blank body falls back to a code block.
 func (e *emitter) emitMermaid(body []string) {
 	art, ok := mermaid.Render(strings.Join(body, "\n"), e.resolved.diagram, e.width)
 	if !ok {

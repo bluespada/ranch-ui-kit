@@ -13,8 +13,8 @@ import (
 //
 // It holds the two positions a punctuation mark may take: the mark either
 // stays with the word before it, at the mark's own offset, or moves to the
-// word after it, at the offset where that word starts. the renderer records
-// the same pair and picks the side that leaves the shorter piece.
+// word after it, at the offset where that word starts. The side that leaves
+// the shorter piece is chosen.
 type cellBreak struct {
 	// at is the offset where the next word starts, which keeps the
 	// punctuation mark on the word before it.
@@ -176,8 +176,8 @@ type urlToken struct {
 }
 
 // urlTokens lists the URL tokens in a cell. A token is a whitespace-delimited
-// run that carries a URL scheme. the renderer validates the whole token as a
-// URL; this test is the same rule without the parser.
+// run that carries a URL scheme. The whole token is validated as a URL. This
+// test applies the same rule without the parser.
 func urlTokens(text string) []urlToken {
 	var out []urlToken
 	pos := 0
@@ -242,9 +242,8 @@ func max(a, b int) int {
 }
 
 // cellMinWidth floors a column at the width of its widest unbreakable word,
-// so a URL or a long token never splits. This is the renderer min_col_widths:
-// the floor is a word, not the whole cell, so a cell holding prose still fits
-// a narrow column.
+// so a URL or a long token never splits. The floor is a word, not the whole
+// cell, so a cell holding prose still fits a narrow column.
 func cellMinWidth(text string) int {
 	best := 1
 	for _, w := range cellWords(ansi.Strip(text)) {

@@ -1,10 +1,10 @@
 // Package markdown renders agent output to styled terminal lines.
 //
 // The pipeline is fixed: normalize delimiters, parse, render lines,
-// wrap to width, then apply links. Behaviour follows the renderer
-// renderer's stage order; the Go stack is goldmark plus chroma plus
-// x/ansi. Strikethrough is strict: only ~~text~~ strikes, single
-// ~text~ stays literal so model output like ~**10%** never strikes.
+// wrap to width, then apply links. The implementation uses goldmark,
+// chroma, and x/ansi. Strikethrough is strict: only ~~text~~ strikes,
+// single ~text~ stays literal so model output like ~**10%** never
+// strikes.
 package markdown
 
 import (
@@ -49,9 +49,8 @@ type Output struct {
 	Plain  []string
 	Blocks []CodeBlock
 	// Bound is the number of leading lines that lie before the frozen boundary, or
-	// 0 when the render has no boundary to mark. It is the port of the renderer
-	// Checkpoint.output_lines, which the renderer returns beside the lines it
-	// produced so the frozen head knows how much of the output is stable.
+	// 0 when the render has no boundary to mark. It tells the frozen head how much
+	// of the output is stable.
 	Bound int
 	// Stable is how many leading lines the next render at the same width reproduces
 	// exactly, which is the frozen head's own line count. A caller decorating these
@@ -76,8 +75,7 @@ type Output struct {
 }
 
 // appendOutput appends a tail frame onto out in place, shifting the
-// tail's code block ranges onto the joined line numbering. It is the
-// truncate-and-append path the renderer rerender_tail takes: the frozen head
+// tail's code block ranges onto the joined line numbering. The frozen head
 // stays where it is and only the tail is re-rendered, so a delta never
 // copies the stable prefix.
 func appendOutput(out *Output, tail Output) {
@@ -101,9 +99,7 @@ func appendOutput(out *Output, tail Output) {
 
 // truncateOutput drops everything at and after line n, keeping the
 // code blocks that still lie entirely inside the kept prefix. A block
-// straddling the cut is not stable yet, so the next render rebuilds
-// it; this mirrors the renderer discarding stale tail spans on every
-// rerender_tail.
+// straddling the cut is not stable yet, so the next render rebuilds it.
 func truncateOutput(out *Output, n int) {
 	if n < 0 {
 		n = 0
@@ -141,11 +137,10 @@ func plainLines(lines []string) []string {
 
 // Renderer renders markdown text into styled lines. It is
 // loop-owned: one goroutine drives Push and Render, with no locks
-// and no background work, mirroring the agent loop's single-owner
-// rule. It is the port of a streaming markdown renderer: one
-// accumulated source, one reusable output buffer whose frozen head is
-// truncated and re-extended per delta, and one checkpoint that says
-// where the stable prefix ends.
+// and no background work. It keeps one accumulated source, one
+// reusable output buffer whose frozen head is truncated and
+// re-extended per delta, and one checkpoint that says where the
+// stable prefix ends.
 type Renderer struct {
 	style     StyleBag
 	resolved  resolvedStyles
@@ -160,12 +155,11 @@ type Renderer struct {
 	fenceMemo fenceMemo
 	// norm is the streaming LaTeX delimiter normalizer. rawIn is the
 	// raw source it has consumed and normed is the normalized form it
-	// produced. the renderer feeds each chunk to its normalizer as it arrives
-	// and keeps the state between chunks; carrying the same state here
-	// means a delta normalizes only its own bytes instead of the whole
-	// document. The normalizer holds back a bounded ambiguous suffix,
-	// so normed may lag the raw input by a few bytes until more
-	// arrives, exactly as the renderer does while a stream is live.
+	// produced. The normalizer consumes each chunk as it arrives and keeps
+	// the state between chunks, so a delta normalizes only its own bytes
+	// instead of the whole document. The normalizer holds back a bounded
+	// ambiguous suffix, so normed may lag the raw input by a few bytes
+	// until more arrives.
 	norm latexNormalizer
 	// rawIn and normed accumulate the stream. They are builders because a delta appends a
 	// few bytes to an answer that may already be tens of kilobytes: concatenating strings
@@ -175,23 +169,22 @@ type Renderer struct {
 	rawIn  strings.Builder
 	normed strings.Builder
 	// softBreak keeps the author's newline inside a paragraph instead of collapsing it to a
-	// space. the renderer defaults to collapsing, so prose flows and a hard-wrapped source line does
+	// space. The default collapses it, so prose flows and a hard-wrapped source line does
 	// not become a display line. A caller that needs the source's own line shape, a user
-	// message or a plan preview, turns it off. This is the renderer collapse_soft_breaks.
+	// message or a plan preview, turns it off.
 	softBreak bool
 	frozen    frozenState
 	// source is the accumulated normalized stream, the buffer every
-	// push extends. output is the single reusable frame the renderer keeps:
-	// the frozen head at the start, the tail appended after, truncated
-	// back to the frozen line count on every render.
+	// push extends. output is the single reusable frame: the frozen head
+	// at the start, the tail appended after, truncated back to the frozen
+	// line count on every render.
 	source  string
 	output  Output
 	parseMD goldmark.Markdown
 	// renderedSource and renderedWidth describe the frame output
 	// currently holds. A render for the same source at the same
-	// width is a no-op returning the cached frame, which is what makes
-	// the renderer view() cheap and what keeps a second View from paying
-	// for the tail twice.
+	// width is a no-op returning the cached frame, which makes a view
+	// cheap and keeps a second View from paying for the tail twice.
 	renderedSource string
 	renderedWidth  int
 	// parseCount counts tail parses, so a test can assert a second
@@ -227,10 +220,10 @@ func New(style StyleBag, mermaid MermaidMode, osc8 bool) (*Renderer, error) {
 }
 
 // SetSoftBreak chooses how a soft line break inside a paragraph renders. False, the
-// default, collapses it to a space the way the renderer does, so a hard-wrapped source line flows
-// into one paragraph. True keeps the author's newline, which is what a user message or a
-// plan preview needs when each source line must stay its own display line. It returns the
-// renderer so construction reads as one chain.
+// default, collapses it to a space, so a hard-wrapped source line flows into one
+// paragraph. True keeps the author's newline, which is what a user message or a
+// plan preview needs when each source line must stay its own display line. It returns
+// the receiver so construction reads as one chain.
 func (r *Renderer) SetSoftBreak(keep bool) *Renderer {
 	r.softBreak = keep
 	r.Invalidate()
@@ -238,7 +231,7 @@ func (r *Renderer) SetSoftBreak(keep bool) *Renderer {
 }
 
 // SetLiteralMarkup keeps raw HTML on screen as written instead of folding it to the text between its
-// tags. It returns the renderer so construction reads as one chain, and it invalidates the frame
+// tags. It returns the receiver so construction reads as one chain, and it invalidates the frame
 // because the setting decides what an already-parsed body shows.
 func (r *Renderer) SetLiteralMarkup(literal bool) *Renderer {
 	r.literalMarkup = literal
@@ -289,8 +282,8 @@ func (r *Renderer) ParseCount() int { return r.parseCount }
 func (r *Renderer) Source() string { return r.source }
 
 // Push feeds one raw chunk into the stream without rendering, so a
-// replay can batch many chunks and render once at the end. This is
-// the renderer push_chunk_deferred: append now, render later.
+// replay can batch many chunks and render once at the end. It appends
+// now and renders later.
 func (r *Renderer) Push(chunk string) {
 	if chunk == "" {
 		return
@@ -304,7 +297,7 @@ func (r *Renderer) Push(chunk string) {
 }
 
 // PushAndRender feeds one raw chunk and re-renders the tail, the
-// path a live stream takes per delta. It is the renderer push_and_render.
+// path a live stream takes per delta.
 func (r *Renderer) PushAndRender(chunk string, width int) Output {
 	r.Push(chunk)
 	return r.renderCurrent(width)
@@ -453,10 +446,10 @@ func (r *Renderer) wrapLines(out Output, width int) Output {
 }
 
 // applyLinks is a pass-through. The OSC 8 sequences are written into the
-// line by the inline pass itself, because the frame the renderer hands the
-// terminal is the styled string and the escapes have to travel with it
-// through the wrap. A renderer built without OSC 8 capability never writes
-// them, so nothing is stripped here.
+// line by the inline pass itself, because the frame handed to the terminal
+// is the styled string and the escapes have to travel with it through the
+// wrap. A renderer built without OSC 8 capability never writes them, so
+// nothing is stripped here.
 func (r *Renderer) applyLinks(out Output) Output {
 	return out
 }

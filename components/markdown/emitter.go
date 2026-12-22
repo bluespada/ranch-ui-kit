@@ -8,8 +8,8 @@ import (
 	"github.com/yuin/goldmark/ast"
 )
 
-// The emphasis attributes one inline run can carry. They match the codes
-// the renderer uses for strong, emphasis, and strikethrough.
+// The emphasis attributes one inline run can carry. They identify strong,
+// emphasis, and strikethrough.
 const (
 	attrBold = iota + 1
 	attrItalic
@@ -147,7 +147,7 @@ func (r *Renderer) renderLines(doc *ast.Document, src []byte, width int, bound i
 }
 
 // baseRun wraps a span in the body text color, inheriting the terminal
-// default when the token is empty like the renderer text.
+// default when the token is empty.
 //
 // The base run carries no emphasis and no link color: it is for the
 // structural text around a link, like the parentheses around its URL.
@@ -164,7 +164,7 @@ func (e *emitter) baseRun(text string) string {
 // the innermost link, or the body color when no link is open. A color and
 // an attribute are separate categories in the terminal, so they do not
 // fight: a link inside a bold run stays bold and keeps the link's own
-// color, which is what the renderer does.
+// color.
 func (e *emitter) textRun(text string) string {
 	if text == "" {
 		return ""

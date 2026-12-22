@@ -34,8 +34,8 @@ func (e *emitter) collectTableRows(n *extensionast.Table) *tableData {
 	data := &tableData{}
 	for row := n.FirstChild(); row != nil; row = row.NextSibling() {
 		_, isHeader := row.(*extensionast.TableHeader)
-		// the renderer paints every span of a header cell bold, so the
-		// header row reads as a label rather than as body text.
+		// Every span of a header cell paints bold, so the header row reads as
+		// a label rather than as body text.
 		e.boldRuns = isHeader
 		cells := [][]string{}
 		var aligns []extensionast.Alignment
@@ -64,9 +64,9 @@ func (e *emitter) collectTableRows(n *extensionast.Table) *tableData {
 //
 // The cell is measured by its visible cells and broken at the cell's own
 // break points, so a link or a bold run inside the cell keeps its styling
-// across the wrap. the renderer splits the cell into styled spans for the
-// same reason: a table rebuilds its cells from the spans, so the styling
-// has to survive the rebuild.
+// across the wrap. The cell is split into styled spans for the same reason:
+// a table rebuilds its cells from the spans, so the styling has to survive
+// the rebuild.
 func (e *emitter) cellLines(c *extensionast.TableCell) []string {
 	text := e.inlineString(c)
 	if text == "" {
@@ -161,9 +161,8 @@ func (e *emitter) buildTable(data *tableData) []string {
 		if floorTotal > usable {
 			// The word floors do not fit either. Fall back to the grapheme
 			// floors, the narrowest width at which the cell text can still
-			// reflow, and let the cells wrap inside them. the renderer does
-			// the same, and keeps the word floors only when even the
-			// grapheme floors cannot fit.
+			// reflow, and let the cells wrap inside them. The word floors
+			// are kept only when even the grapheme floors cannot fit.
 			hard := hardFloors(data, cols)
 			hardTotal := 0
 			for _, w := range hard {
@@ -248,8 +247,8 @@ func growColumns(widths []int, slack int) []int {
 
 // hardFloors reports the narrowest width at which each column's text can
 // still reflow without losing content: the widest single grapheme in the
-// column. It is the renderer hard_floors, the second floor the layout falls
-// back to when the word floors do not fit.
+// column. It is the second floor the layout falls back to when the word
+// floors do not fit.
 func hardFloors(data *tableData, cols int) []int {
 	floors := make([]int, cols)
 	row := func(r [][]string) {
@@ -316,8 +315,8 @@ func (e *emitter) rawTableFallback(data *tableData, cols int) []string {
 }
 
 // drawTable builds the box-drawing grid with a header divider and
-// dividers between body rows, like the renderer. Cells wrap to their
-// column width with inline styling preserved per line.
+// dividers between body rows. Cells wrap to their column width with
+// inline styling preserved per line.
 func (e *emitter) drawTable(data *tableData, widths []int, aligns []extensionast.Alignment) []string {
 	var out []string
 	border := e.resolved.tableBorder

@@ -14,7 +14,6 @@ import (
 // blocks when the author wrote one, so the paragraph spacing of the source survives, and
 // a blank line the author did not write is not invented. One exception earns a separator
 // anyway: a code block, whose hidden fence markers would merge it into the block above.
-// This is a renderer rule, applied at the same place its renderer applies it.
 func (e *emitter) emitBlocks(parent ast.Node, depth int) {
 	var prev ast.Node
 	// cursor is the byte offset just past the last block emitted, which is where the
@@ -47,10 +46,9 @@ func (e *emitter) emitBlocks(parent ast.Node, depth int) {
 			}
 		} else if h, ok := child.(*ast.Heading); ok && h.Level <= 2 {
 			// A setext heading's underline belongs to the heading: goldmark's span
-			// covers only the text, but pulldown's range, which the renderer checkpoints
-			// against, runs past the --- or === line. Without the extension a
-			// boundary at the underline's end matches no block, and the tail
-			// path freezes lines the next delta rewrites.
+			// covers only the text, but the block range runs past the --- or === line.
+			// Without the extension a boundary at the underline's end matches no block,
+			// and the tail path freezes lines the next delta rewrites.
 			if end, ok := setextUnderlineEnd(e.src, stop); ok {
 				stop = end
 			}
@@ -74,11 +72,10 @@ func (e *emitter) emitBlocks(parent ast.Node, depth int) {
 		}
 		// The frozen boundary falls at the last byte of a top-level block, so it is
 		// marked once that block is emitted: the line count it covers includes the
-		// block's own lines. This is the renderer capturing checkpoint_output_lines while
-		// it renders, rather than rendering the stable region a second time. The
-		// boundary must lie inside the block's own span: a later block merely
-		// starts past it, and claiming the walk there would freeze tail lines
-		// the next delta rewrites.
+		// block's own lines. The line count is captured while rendering, rather than
+		// rendering the stable region a second time. The boundary must lie inside the
+		// block's own span: a later block merely starts past it, and claiming the walk
+		// there would freeze tail lines the next delta rewrites.
 		closes := e.bound > 0 && e.boundLines == 0 && start <= e.bound && stop >= e.bound
 		if havePrev && e.blockGap(cursor, start, prev, child) {
 			e.lines = append(e.lines, "")
@@ -147,11 +144,11 @@ func blankBody(body []byte) bool {
 	return true
 }
 
-// blockGap reports whether one blank line belongs between two blocks. It is the port of
-// a renderer separator rule, which adds exactly two: the author's own blank line, read from
-// the source between the blocks, and one before a code fence whose preceding line is not
-// empty. the renderer draws that second one because pretty mode hides the fence markers, so
-// without it a list and a code block collapse into each other. A heading earns no
+// blockGap reports whether one blank line belongs between two blocks. It adds
+// exactly two: the author's own blank line, read from the source between the
+// blocks, and one before a code fence whose preceding line is not empty. That
+// second one is needed because pretty mode hides the fence markers, so without
+// it a list and a code block collapse into each other. A heading earns no
 // separator of its own, because its marker is hidden but unpaired.
 //
 // from and to are the byte offsets just past the previous block and at the start of the
@@ -328,7 +325,7 @@ func (e *emitter) emitBlock(n ast.Node, depth int) {
 }
 
 // emitHeading renders an ATX heading with the marker hidden and
-// the text styled by heading level, like the renderer heading_inner.
+// the text styled by heading level.
 func (e *emitter) emitHeading(n *ast.Heading) {
 	text := e.inlineString(n)
 	if text == "" {
@@ -367,11 +364,11 @@ func (e *emitter) pushLines(text string) {
 	e.lines = append(e.lines, parts...)
 }
 
-// softBreak renders the break the author typed at the end of one text node. The default is
-// the renderer: a soft break collapses to a space, so a hard-wrapped source line flows into one
-// paragraph instead of becoming a display line of its own. A renderer built with
-// SetSoftBreak(true) keeps the newline, which is what a user message or a plan preview
-// needs when each source line must stay its own display line.
+// softBreak renders the break the author typed at the end of one text node. By
+// default a soft break collapses to a space, so a hard-wrapped source line flows
+// into one paragraph instead of becoming a display line of its own. With
+// SetSoftBreak(true) the newline stays, which is what a user message or a plan
+// preview needs when each source line must stay its own display line.
 func (e *emitter) softBreak(_ gtext.Segment) string {
 	if e.keepSoftBreak {
 		return "\n"
@@ -380,10 +377,10 @@ func (e *emitter) softBreak(_ gtext.Segment) string {
 }
 
 // emitBlockquote renders a quote with a stacked border bar on every
-// line, matching the renderer: the bar glyph paints dimmed-muted and
-// the text inherits the muted quote color. The bar reserves its cells
-// while the body renders, so a quote nests inside another quote or a
-// narrow frame without a line overflowing by one bar per level.
+// line: the bar glyph paints dimmed-muted and the text inherits the
+// muted quote color. The bar reserves its cells while the body renders,
+// so a quote nests inside another quote or a narrow frame without a line
+// overflowing by one bar per level.
 func (e *emitter) emitBlockquote(n *ast.Blockquote, depth int) {
 	before := len(e.lines)
 	bar := e.resolved.quoteBar.Faint().Styled("│ ")
@@ -428,9 +425,9 @@ func (e *emitter) emitHR() {
 
 // emitHTML renders a raw HTML block as the text between its tags.
 // Markup never reaches the screen and nothing is executed; a block
-// holding no text contributes nothing, like the renderer. A literal-markup
-// renderer writes the block through, so a prompt that names a tag reads as the
-// tag it typed instead of a blank row.
+// holding no text contributes nothing. A literal-markup renderer writes
+// the block through, so a prompt that names a tag reads as the tag it
+// typed instead of a blank row.
 func (e *emitter) emitHTML(n *ast.HTMLBlock) {
 	lines := htmlLines(n, e.src)
 	if e.literalMarkup {

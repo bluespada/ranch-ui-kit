@@ -34,9 +34,8 @@ const (
 	normFenced
 )
 
-// latexNormalizer is the port of a delimiter normalizer: a streaming,
-// code-aware, escape-aware rewrite of LaTeX delimiters into the dollar form the parser
-// understands.
+// latexNormalizer rewrites LaTeX delimiters into the dollar form the parser
+// understands. It is streaming, code-aware, and escape-aware.
 //
 // Chunks are fed in order and it is chunk-split invariant: the same total text produces the
 // same output wherever the boundaries fall. Only a bounded ambiguous suffix is held back,

@@ -188,9 +188,9 @@ func (c *mathConverter) sequence() string {
 			}
 			out := c.command()
 			if isSpaceOnly(out) {
-				// A thin space beside an existing gap is the same gap, which is the rule the
-				// reference implementation applies; a wide space is a deliberate gap of its own and
-				// survives, so \quad keeps its two columns next to ordinary whitespace.
+				// A thin space beside an existing gap is the same gap. A wide space is a
+				// deliberate gap of its own and survives, so \quad keeps its two columns
+				// next to ordinary whitespace.
 				if len(out) > 1 || !lastSpace {
 					b.WriteString(out)
 				}

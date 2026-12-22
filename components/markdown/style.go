@@ -27,9 +27,9 @@ type resolvedStyles struct {
 type syntaxStyles map[string]ansi.Style
 
 // resolve builds the cached styles from a style bag. Every style is a plain
-// x/ansi run rather than a lipgloss style because rendering a transcript
-// applies hundreds of small runs, and a slice join is far cheaper than the
-// border and margin machinery lipgloss runs per call.
+// ansi.Style run because rendering a transcript applies hundreds of small runs,
+// and a slice join is cheaper than constructing border and margin objects per
+// call.
 func resolve(bag *StyleBag) resolvedStyles {
 	pick := func(color string) ansi.Style {
 		return fg(ansi.NewStyle(), color)
@@ -45,9 +45,9 @@ func resolve(bag *StyleBag) resolvedStyles {
 	for i := range headings {
 		headings[i] = pick(bag.md.Headings[i]).Bold()
 	}
-	// The diagram styles mirror the renderer: the rule color for borders and
-	// edges, the body text color for node labels, emphasis for edge labels, and
-	// strong for the frame title.
+	// The diagram styles use the rule color for borders and edges, the body
+	// text color for node labels, emphasis for edge labels, and strong for the
+	// frame title.
 	diagram := mermaid.Styles{
 		Border:    pick(bag.md.HR),
 		NodeText:  text,
@@ -116,7 +116,7 @@ func fg(st ansi.Style, token string) ansi.Style {
 	return st
 }
 
-// linkURLStyle paints the parenthesized URL muted, like the renderer link_url.
+// linkURLStyle paints the parenthesized URL muted.
 func linkURLStyle(color string) ansi.Style {
 	return fg(ansi.NewStyle(), color)
 }

@@ -17,9 +17,8 @@ const (
 	Light
 )
 
-// Schema is a compact theme definition in the spirit of FlexColorScheme: a few
-// seed colors and a brightness expand into the full tonal ramps and semantic
-// colors a theme needs. Primary seeds the accent, Secondary and Tertiary seed
+// Schema is a compact theme definition: a few seed colors and a brightness
+// expand into the full tonal ramps and semantic colors a theme needs. Primary seeds the accent, Secondary and Tertiary seed
 // the secondary ramps (the second glitch color comes from Tertiary), Error
 // seeds danger and the first glitch color, and Neutral seeds the grey ramp. A
 // zero seed is derived from Primary.
@@ -117,9 +116,8 @@ func (s Schema) Theme() Resolved {
 	return resolved
 }
 
-// rampLightness is the lightness each ramp step maps to, like a Material 3
-// tonal palette: 100 is the lightest step and 1200 the darkest, independent of
-// the seed's own lightness.
+// rampLightness is the lightness each ramp step maps to: 100 is the lightest
+// step and 1200 the darkest, independent of the seed's own lightness.
 var rampLightness = map[int]float64{
 	100: 0.94, 200: 0.88, 300: 0.80, 400: 0.68,
 	500: 0.58, 600: 0.48, 700: 0.38, 800: 0.30,

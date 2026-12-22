@@ -15,8 +15,7 @@ func charWidth(r rune) int {
 }
 
 // labelBreakChars are the characters a too-wide word prefers to break
-// after, so a long identifier is not sliced mid-segment. It mirrors
-// TOKEN_BREAK_CHARS in the renderer mermaid-to-svg text wrapper.
+// after, so a long identifier is not sliced mid-segment.
 var labelBreakChars = []rune{'_', '-', '.', '/'}
 
 // labelWidth measures a label in display cells.

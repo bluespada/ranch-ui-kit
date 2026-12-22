@@ -1,8 +1,8 @@
 // This file is the frozen prefix: the head of a streamed document whose output can no
-// longer change, and the rule that says when a head may be reused. It is the port of
-// a frozen state: a source byte count, a width, and the frozen line counts the
-// truncate-and-append path needs. No rendered lines are stored here; the reusable
-// frame on the Renderer holds them, so a delta never copies the stable prefix.
+// longer change, and the rule that says when a head may be reused. The state holds a
+// source byte count, a width, and the frozen line counts the truncate-and-append
+// path needs. No rendered lines are stored here; the reusable frame on the Renderer
+// holds them, so a delta never copies the stable prefix.
 package markdown
 
 // frozenState is a frozen state: where to truncate the reusable

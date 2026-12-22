@@ -1,8 +1,7 @@
 // This file is the parser: the goldmark configuration the renderer
-// parses with. Parsing is single-shot per render, the way the renderer
-// render_ratatui parses its tail once per rerender_tail: no cache
-// keyed by ever-growing prefixes, which churned on every delta and
-// pinned every prefix string.
+// parses with. Parsing is single-shot per render. No cache is keyed by
+// ever-growing prefixes, which churned on every delta and pinned every
+// prefix string.
 package markdown
 
 import (
@@ -31,8 +30,8 @@ const lexerCacheMax = 64
 // writer typed.
 var neverMatch = regexp.MustCompile("^$")
 
-// buildParser wires goldmark with the GFM extensions the renderer
-// honours: tables, task lists, and autolinks. Strikethrough comes
+// buildParser wires goldmark with the GFM extensions this package
+// supports: tables, task lists, and autolinks. Strikethrough comes
 // from this package instead, because the strict double-tilde policy
 // needs to know how many tildes matched, which goldmark's own
 // strikethrough extension discards after parsing.
@@ -42,7 +41,7 @@ func (r *Renderer) buildParser() {
 			extension.Table,
 			extension.TaskList,
 			// A bare host carries no scheme, so linking it would mean
-			// guessing one. the renderer only links an address that
+			// guessing one. This renderer only links an address that
 			// already names its scheme, and a bare host is left as the
 			// words the writer typed.
 			extension.NewLinkify(

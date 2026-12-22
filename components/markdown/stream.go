@@ -3,11 +3,11 @@
 package markdown
 
 // renderCurrent renders the accumulated stream at width, reusing the
-// frozen head and re-rendering only the tail. It is the renderer
-// rerender_tail: truncate the reusable frame back to the frozen line
-// count, render the tail once, append it, and advance the checkpoint
-// the render itself reported. The frozen prefix is what makes a
-// streamed document cost its tail instead of its whole length.
+// frozen head and re-rendering only the tail. It truncates the reusable
+// frame back to the frozen line count, renders the tail once, appends it,
+// and advances the checkpoint the render itself reported. The frozen
+// prefix is what makes a streamed document cost its tail instead of its
+// whole length.
 func (r *Renderer) renderCurrent(width int) Output {
 	if width <= 0 {
 		width = r.width
@@ -17,8 +17,8 @@ func (r *Renderer) renderCurrent(width int) Output {
 	}
 	r.width = width
 	text := r.source
-	// The frame already shows this exact source at this width: the renderer
-	// view() returns the cached output without touching the parser.
+	// The frame already shows this exact source at this width: a view returns
+	// the cached output without touching the parser.
 	if text == r.renderedSource && width == r.renderedWidth {
 		return r.output
 	}
@@ -36,10 +36,10 @@ func (r *Renderer) renderCurrent(width int) Output {
 	tailStart := 0
 	if r.frozen.valid(text, width) {
 		tailStart = r.frozen.SourceBytes
-		// Truncate back to the frozen line count, the way the renderer truncates
-		// its output to frozen.lines_len. The stale tail is everything
-		// past it; using len-tailLines instead would discard frozen lines
-		// whenever the tail shrank to fewer lines than the last render.
+		// Truncate back to the frozen line count. The stale tail is
+		// everything past it; using len-tailLines instead would discard
+		// frozen lines whenever the tail shrank to fewer lines than the
+		// last render.
 		truncateOutput(&r.output, r.frozen.frozenLines)
 	} else {
 		r.frozen = frozenState{}
@@ -113,9 +113,8 @@ func (r *Renderer) stableLines(width int) int {
 // bound is the byte offset where the frozen boundary falls inside text, or 0 when
 // this render has no boundary. The emitter marks the line count it covers, which is
 // how the caller learns the frozen head's size without rendering the stable region
-// a second time. The text is parsed exactly once per call; the checkpoint the
-// emitter marks comes from that same pass, the way the renderer render_ratatui returns
-// its Checkpoint beside the lines it produced.
+// a second time. The text is parsed exactly once per call. The checkpoint the
+// emitter marks comes from that same pass.
 //
 // This is the ONLY render path. The streaming path and the one-shot path both run
 // it, so they cannot disagree about output.
@@ -136,7 +135,7 @@ func (r *Renderer) renderBlock(text string, width int, bound int) Output {
 }
 
 // frozenBytesSafe adds a tail-relative bound to its trimmed base. The
-// sum is the absolute checkpoint the renderer carries as source_bytes.
+// sum is the absolute checkpoint.
 func frozenBytesSafe(trimmed, tailBound int) int {
 	if tailBound < 0 {
 		tailBound = 0

@@ -46,8 +46,8 @@ type Scheme struct {
 // Vars maps a ramp name to its steps, e.g. "primary" to its Ramp.
 type Vars map[string]Ramp
 
-// Ramp maps a step to a hex color. Following the opencode v2 convention, 100
-// is the lightest step and 1200 the darkest.
+// Ramp maps a step to a hex color. 100 is the lightest step and 1200 the
+// darkest.
 type Ramp map[int]string
 
 // Semantic color names that Scheme.Resolve maps onto Colors. A scheme may

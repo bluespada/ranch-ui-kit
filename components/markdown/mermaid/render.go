@@ -1,11 +1,9 @@
 // Package mermaid renders Mermaid diagram source as Unicode box art.
 //
-// The renderer is a port of the renderer markdown crate's mermaid
-// module: flowchart, state, class, ER, and sequence diagrams draw as
-// box-drawing art with explicit lanes and buses for back edges. A
-// diagram type the parser does not know, or one whose canvas would
-// exceed the cell or width caps, keeps its source in a framed box
-// labelled with the diagram type.
+// Flowchart, state, class, ER, and sequence diagrams draw as box-drawing
+// art with explicit lanes and buses for back edges. A diagram type the parser
+// does not know, or one whose canvas would exceed the cell or width caps,
+// keeps its source in a framed box labelled with the diagram type.
 //
 // Everything here is pure: one call parses, lays out, draws into a
 // character canvas, and returns lines. Nothing reads a clock, a file,
@@ -92,9 +90,9 @@ const (
 	oversizeCells
 )
 
-// drawDiagram tries every parser in turn, like the renderer dispatch:
-// graph, state, class, ER, then sequence. It reports the first parser
-// that claimed the source with its layout result.
+// drawDiagram tries every parser in turn: graph, state, class, ER, then
+// sequence. It reports the first parser that claimed the source with its
+// layout result.
 func drawDiagram(src string, styles Styles, limit int) (Art, oversize, bool) {
 	if g := parseGraph(src); g != nil {
 		if len(g.groups) == 0 {
