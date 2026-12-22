@@ -37,8 +37,9 @@ var daylight = uikit.Schema{
 // App is the application component. MaterialKit wraps it, so main fills in the
 // store and the theme names once the provider exists.
 type App struct {
-	store *ranch.Store[int]
-	names []string
+	store  *ranch.Store[int]
+	names  []string
+	inline bool
 }
 
 // OnKey implements ranch.KeyHandler.
@@ -69,12 +70,47 @@ func (app *App) Render() ranch.Element {
 		Effect:   components.Glitch,
 		Progress: true,
 	}
-	return ranch.Box{
-		Style: ranch.BoxStyle{
-			Flex:    ranch.StyleFlexCol,
-			Gap:     1,
-			Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	size := ranch.TerminalSize()
+	root := ranch.BoxStyle{
+		Flex:    ranch.StyleFlexCol,
+		Gap:     1,
+		Padding: ranch.Padding{Top: 1, Bottom: 1, Left: 2, Right: 2},
+	}
+	if !app.inline {
+		root.Height = size.Height
+	}
+	stream := colors.StreamStyle()
+	pages := []ranch.Element{
+		components.Card{
+			Style: stream,
+			Children: []ranch.Element{
+				components.CardHeader{Title: "Palette", Meta: theme.Name(), Style: stream},
+				components.CardBody{Content: swatches(colors)},
+				components.CardFooter{Text: "space cycles themes", Meta: "18 colors", Style: stream},
+			},
 		},
+		components.Card{
+			Style: stream,
+			Children: []ranch.Element{
+				components.CardHeader{Title: "Streaming text", Description: "Glitch effect on the active theme", Style: stream},
+				components.CardBody{Content: text.Animate(0)},
+				components.CardFooter{Text: "lorem ipsum", Meta: "glitch", Style: stream},
+			},
+		},
+	}
+	scroll := ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+		Children: []ranch.Element{
+			ranch.ScrollView{
+				Child: ranch.Box{
+					Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
+					Children: pages,
+				},
+			},
+		},
+	}
+	return ranch.Box{
+		Style: root,
 		Children: []ranch.Element{
 			ranch.Text{
 				Style: ranch.TextStyle{Bold: true, Color: colors.Accent},
@@ -86,8 +122,7 @@ func (app *App) Render() ranch.Element {
 					theme.Name(), index+1, len(app.names),
 					uikit.UseTransition(), uikit.UseNavigationDuration().Round(time.Millisecond)),
 			},
-			swatches(colors),
-			text.Animate(0),
+			scroll,
 			components.Hints{
 				Style: colors.StreamStyle(),
 				Items: []components.KeyHint{
@@ -124,11 +159,12 @@ func main() {
 	if *inline {
 		mode = ranch.InlineRenderer
 	}
-	provider, _, err := newApp()
+	provider, app, err := newApp()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "theme-kit:", err)
 		os.Exit(1)
 	}
+	app.inline = *inline
 
 	render, err := ranch.New(ranch.Options{
 		ScreenMode:   mode,
