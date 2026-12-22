@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bluespada/ranch"
@@ -90,10 +91,82 @@ func TestFormKitShowcaseTab(t *testing.T) {
 	}
 	h.Key(ranch.KeyRight)
 	h.Key(ranch.KeyRight)
-	for _, want := range []string{"Spinner", "Badges", "Progress", "Collapsible", "Code", "Diff", "Tool call", "Empty state", "Panel"} {
+	for _, want := range []string{"Spinner", "Badges", "Progress", "Slider", "Bar chart", "Columns", "Candlestick", "Donut", "Collapsible", "Code", "Diff", "Tool call", "Empty state", "Panel"} {
 		if !h.WaitText(want) {
 			t.Fatalf("screen = %q, want the %s cell in the showcase grid", h.Text(), want)
 		}
+	}
+}
+
+func TestFormKitDialogResetsTheForm(t *testing.T) {
+	provider, _, err := newApp()
+	if err != nil {
+		t.Fatalf("newApp() error = %v", err)
+	}
+	h := rentest.Render(t, provider, rentest.Size{Width: 90, Height: 44})
+	defer h.Close()
+	if !h.WaitText("focus tabs") {
+		t.Fatalf("screen = %q, want focus on the tab bar", h.Text())
+	}
+	h.Key('d')
+	if !h.WaitText("Reset form?") {
+		t.Fatalf("screen = %q, want the reset dialog", h.Text())
+	}
+	h.Key(ranch.KeyRight)
+	h.Key(ranch.KeyEnter)
+	if !h.WaitFor(func() bool { return !strings.Contains(h.Text(), "Reset form?") }) {
+		t.Fatalf("screen = %q, want the dialog closed", h.Text())
+	}
+	if !strings.Contains(h.Text(), "Form reset") {
+		t.Fatalf("screen = %q, want the reset toast", h.Text())
+	}
+}
+
+func TestFormKitDialogEscCancels(t *testing.T) {
+	provider, _, err := newApp()
+	if err != nil {
+		t.Fatalf("newApp() error = %v", err)
+	}
+	h := rentest.Render(t, provider, rentest.Size{Width: 90, Height: 44})
+	defer h.Close()
+	if !h.WaitText("focus tabs") {
+		t.Fatalf("screen = %q, want focus on the tab bar", h.Text())
+	}
+	h.Key('d')
+	if !h.WaitText("Reset form?") {
+		t.Fatalf("screen = %q, want the reset dialog", h.Text())
+	}
+	h.Key(ranch.KeyEsc)
+	if !h.WaitFor(func() bool { return !strings.Contains(h.Text(), "Reset form?") }) {
+		t.Fatalf("screen = %q, want Esc to close the dialog", h.Text())
+	}
+	if strings.Contains(h.Text(), "Form reset") {
+		t.Fatalf("screen = %q, want no reset toast after cancel", h.Text())
+	}
+}
+
+func TestFormKitSubmitShowsToast(t *testing.T) {
+	provider, _, err := newApp()
+	if err != nil {
+		t.Fatalf("newApp() error = %v", err)
+	}
+	h := rentest.Render(t, provider, rentest.Size{Width: 90, Height: 44})
+	defer h.Close()
+	if !h.WaitText("focus tabs") {
+		t.Fatalf("screen = %q, want focus on the tab bar", h.Text())
+	}
+	h.Key(ranch.KeyTab)
+	if !h.WaitText("focus email") {
+		t.Fatalf("screen = %q, want focus on email", h.Text())
+	}
+	h.Key(ranch.KeyEnter)
+	if !h.WaitText("Enter a valid email address") {
+		t.Fatalf("screen = %q, want the invalid email toast", h.Text())
+	}
+	h.Type("me@example.com")
+	h.Key(ranch.KeyEnter)
+	if !h.WaitText("Email saved: me@example.com") {
+		t.Fatalf("screen = %q, want the saved email toast", h.Text())
 	}
 }
 
