@@ -86,6 +86,22 @@ func (c Colors) StreamStyle() components.TextStyle {
 	}
 }
 
+// TableStyle returns the theme's table palette: a bold header, the accent
+// selection, muted footer and rules, and the horizontal variant.
+func (c Colors) TableStyle() ranch.TableStyle {
+	return ranch.TableStyle{
+		Variant:            ranch.TableVariantHorizontal,
+		BorderColor:        c.BorderSubtle,
+		HeaderColor:        c.Foreground,
+		HeaderBold:         true,
+		SelectedColor:      c.Background,
+		SelectedBackground: c.Accent,
+		FooterColor:        c.Muted,
+		SeparatorColor:     c.BorderSubtle,
+		Responsive:         true,
+	}
+}
+
 // DiffStyle returns the theme's diff palette in the form components.Diff
 // paints with.
 func (c Colors) DiffStyle() components.DiffStyle {
