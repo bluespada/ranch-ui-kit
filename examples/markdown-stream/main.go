@@ -143,7 +143,7 @@ func (app *App) Render() ranch.Element {
 	_ = ranch.Use(app.run, func(run *int) int { return *run })
 	colors := uikit.UseColors()
 	theme := uikit.UseTheme()
-	md := app.doc
+	md := &app.doc
 	md.Style = colors.MarkdownStyle()
 	md.Effect = effects[effectIndex]
 	speed := speeds[index]

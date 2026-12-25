@@ -12,7 +12,7 @@ import (
 const markdownSample = "# Title\n\nHello **world** with `code`.\n\n- one\n- two\n"
 
 func TestMarkdownRendersStyledContent(t *testing.T) {
-	doc := Markdown{Content: markdownSample}
+	doc := &Markdown{Content: markdownSample}
 	h := rentest.Render(t, doc.Static(60), rentest.Size{Width: 60, Height: 10})
 	defer h.Close()
 	text := h.Text()
@@ -62,8 +62,8 @@ func TestMarkdownStreamMsCoversTheSettleWindow(t *testing.T) {
 }
 
 func TestMarkdownStaticKeepsTheWholeDocument(t *testing.T) {
-	settled := Markdown{Content: markdownSample}.Static(60)
-	streaming := Markdown{Content: markdownSample}.Frame(60, 0, 45)
+	settled := (&Markdown{Content: markdownSample}).Static(60)
+	streaming := (&Markdown{Content: markdownSample}).Frame(60, 0, 45)
 	box, ok := settled.(ranch.Box)
 	if !ok {
 		t.Fatalf("Static() = %T, want a column box", settled)
@@ -82,11 +82,11 @@ func TestMarkdownEffectSkipsFixedStructure(t *testing.T) {
 		Text:            ranch.ColorHex("FFFFFF"),
 		CodeBlockBorder: ranch.ColorHex("FF0000"),
 	}
-	doc := Markdown{
+	doc := &Markdown{
 		Content: "| a |\n|---|\n| 1 |\n",
 		Style:   MarkdownStyle{Palette: palette, Background: ranch.ColorHex("000000")},
 	}
-	rendered := renderMarkdown(doc.Content, doc.Style, doc.mermaidMode(), 40)
+	rendered := doc.ensure(40)
 	var checked bool
 	for tMs := 0; tMs < 20*DefaultFrameMs; tMs += DefaultFrameMs {
 		lines := doc.visibleCellsAt(rendered, float64(tMs), 45)

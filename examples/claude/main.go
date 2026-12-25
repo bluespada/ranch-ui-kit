@@ -56,7 +56,7 @@ const (
 )
 
 // answerMs is how long the markdown answer takes to stream at answerRate.
-var answerMs = (components.Markdown{Content: answerText}).StreamMs(answerRate)
+var answerMs = (&components.Markdown{Content: answerText}).StreamMs(answerRate)
 
 // tickEnd is the frame the answer stream settles on.
 var tickEnd = tickAnswer + (answerMs+frameMs-1)/frameMs + 1
@@ -722,7 +722,7 @@ func summaryLine(colors uikit.Colors, seconds int) ranch.Element {
 // markdown streams rune by rune through components.Markdown and settles to the
 // still document when the turn finishes.
 func answerRow(colors uikit.Colors, rowMs, width int, settled bool) ranch.Element {
-	md := components.Markdown{
+	md := &components.Markdown{
 		Content: answerText,
 		Style:   colors.MarkdownStyle(),
 		Effect:  components.Opacity,

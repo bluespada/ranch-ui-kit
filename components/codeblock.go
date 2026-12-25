@@ -32,8 +32,8 @@ func (c CodeBlock) fence() string {
 }
 
 // block returns the markdown component for the fence.
-func (c CodeBlock) block() Markdown {
-	return Markdown{Content: c.fence(), Style: c.Style}
+func (c CodeBlock) block() *Markdown {
+	return &Markdown{Content: c.fence(), Style: c.Style}
 }
 
 // Measure implements ranch.Element by measuring the rendered code at the
