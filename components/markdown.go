@@ -1,7 +1,6 @@
 package components
 
 import (
-	"sync"
 	"sync/atomic"
 
 	"github.com/bluespada/ranch"
@@ -67,14 +66,13 @@ type Markdown struct {
 	// cache holds the frame scratch buffers, owned by the render goroutine.
 	cache frameCache
 
-	// req is the latest request the worker should render, guarded by reqMu.
-	reqMu  sync.RWMutex
-	req    renderRequest
+	// req is the latest request the worker should render, held in a store so
+	// the render goroutine hands it over without a lock.
+	req *ranch.Store[renderRequest]
+	// pending reports whether the worker still has a newer request to render.
 	pending atomic.Bool
 	// workerMermaid is the mermaid mode the worker renderer was built with.
 	workerMermaid markdown.MermaidMode
-	// renderMu guards the renderer shared by the worker and the sync path.
-	renderMu sync.Mutex
 }
 
 // renderRequest is one thing the component must render.
@@ -170,9 +168,10 @@ func (m *Markdown) ensure(width int) *markdownDoc {
 		return cur
 	}
 	m.lastReq = req
-	m.reqMu.Lock()
-	m.req = req
-	m.reqMu.Unlock()
+	if m.req == nil {
+		m.req = ranch.NewStore(renderRequest{})
+	}
+	m.req.Set(req)
 	if ranch.TerminalSize().Width > 0 {
 		// Inside a frame: render off the loop so a long document never stalls
 		// the TUI, and show the last snapshot until the worker publishes.
@@ -191,8 +190,6 @@ func (m *Markdown) ensure(width int) *markdownDoc {
 // renderSync renders req on the calling goroutine. It is the path outside a
 // frame session, where there is no loop to protect.
 func (m *Markdown) renderSync(req renderRequest) *markdownDoc {
-	m.renderMu.Lock()
-	defer m.renderMu.Unlock()
 	b := markdown.StyleBagFromPalette(req.style.Palette)
 	if m.r == nil || req.mermaid != m.workerMermaid {
 		m.r, _ = markdown.New(b, req.mermaid, true)
@@ -212,9 +209,7 @@ func (m *Markdown) renderSync(req renderRequest) *markdownDoc {
 // the loop. The store Set wakes the frame loop to draw the result.
 func (m *Markdown) worker() {
 	for {
-		m.reqMu.RLock()
-		req := m.req
-		m.reqMu.RUnlock()
+		req := m.req.Get()
 		if req.content != "" {
 			m.renderSync(req)
 		}
