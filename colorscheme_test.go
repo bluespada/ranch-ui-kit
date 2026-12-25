@@ -115,3 +115,90 @@ func TestResolvedSchemeIsAProviderTheme(t *testing.T) {
 		t.Fatalf("UseColors().Accent = %v, want #00FF00", got)
 	}
 }
+func TestResolvedSchemeFillsNewTokensFromFallbacks(t *testing.T) {
+	resolved := mustResolve(Scheme{
+		Name: "fallback",
+		Vars: Vars{"grey": Ramp{1100: "#101010"}, "primary": Ramp{400: "#6060FF"}},
+		Colors: map[string]string{
+			ColorBackground: "$grey.1100",
+			ColorSurface:    "#181818",
+			ColorForeground: "#F0F0F0",
+			ColorAccent:     "$primary.400",
+			ColorMuted:      "#808080",
+			ColorDanger:     "#FF0000",
+			ColorSuccess:    "#00FF00",
+			ColorWarning:    "#FFFF00",
+			ColorInfo:       "#00FFFF",
+		},
+	})
+	colors := resolved.Colors()
+	for _, tc := range []struct {
+		name string
+		got  ranch.Color
+	}{
+		{"selected-bg", colors.SelectedBg},
+		{"selected-fg", colors.SelectedFg},
+		{"hover-bg", colors.HoverBg},
+		{"focus-bg", colors.FocusBg},
+		{"search-match-bg", colors.SearchMatchBg},
+		{"search-match-fg", colors.SearchMatchFg},
+		{"message-user-bg", colors.MessageUserBg},
+		{"message-user-fg", colors.MessageUserFg},
+		{"message-custom-bg", colors.MessageCustomBg},
+		{"message-custom-fg", colors.MessageCustomFg},
+		{"message-custom-label", colors.MessageCustomLabel},
+		{"tool-pending-bg", colors.ToolPendingBg},
+		{"tool-success-bg", colors.ToolSuccessBg},
+		{"tool-error-bg", colors.ToolErrorBg},
+		{"tool-title", colors.ToolTitle},
+		{"tool-output", colors.ToolOutput},
+		{"thinking-fg", colors.ThinkingFg},
+		{"scrollbar-track", colors.ScrollbarTrack},
+		{"scrollbar-thumb", colors.ScrollbarThumb},
+		{"bg-raised", colors.BgRaised},
+		{"bg-deep", colors.BgDeep},
+		{"border-strong", colors.BorderStrong},
+		{"border-focus", colors.BorderFocus},
+		{"border-inverse", colors.BorderInverse},
+		{"danger-bg", colors.DangerBg},
+		{"warning-bg", colors.WarningBg},
+		{"success-bg", colors.SuccessBg},
+		{"info-bg", colors.InfoBg},
+		{"accent-fg", colors.AccentFg},
+		{"accent-hover", colors.AccentHover},
+		{"text-faint", colors.TextFaint},
+		{"text-inverse", colors.TextInverse},
+	} {
+		if _, _, _, ok := tc.got.RGB(); !ok {
+			t.Errorf("%s fallback did not resolve to an RGB color", tc.name)
+		}
+	}
+}
+
+func TestSchemeAcceptsNewTokensAsExplicitColors(t *testing.T) {
+	resolved := mustResolve(Scheme{
+		Name: "explicit",
+		Vars: Vars{
+			"accent":  Ramp{400: "#3366CC"},
+			"success": Ramp{400: "#33CC66"},
+		},
+		Colors: map[string]string{
+			ColorBackground:     "#000000",
+			ColorSelectedBg:     "$accent.400/20",
+			ColorSelectedFg:     "#FFFFFF",
+			ColorScrollbarThumb: "#123456",
+			ColorToolSuccessBg:  "$success.400/18",
+			ColorTextInverse:    "#ABCDEF",
+		},
+	})
+	colors := resolved.Colors()
+	if got := colors.ScrollbarThumb; got != ranch.ColorHex("123456") {
+		t.Errorf("ScrollbarThumb = %v, want #123456", got)
+	}
+	if got := colors.TextInverse; got != ranch.ColorHex("ABCDEF") {
+		t.Errorf("TextInverse = %v, want #ABCDEF", got)
+	}
+	if _, _, _, ok := colors.SelectedBg.RGB(); !ok {
+		t.Error("SelectedBg did not resolve an explicit alpha reference")
+	}
+}

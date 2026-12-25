@@ -44,6 +44,39 @@ type Colors struct {
 	// GlitchA and GlitchB are the two glitch animation colors.
 	GlitchA ranch.Color
 	GlitchB ranch.Color
+	// SelectedBg and SelectedFg paint a selected row's background and text.
+	SelectedBg, SelectedFg ranch.Color
+	// HoverBg paints a hovered row and FocusBg a focused input row.
+	HoverBg, FocusBg ranch.Color
+	// SearchMatchBg and SearchMatchFg paint a transcript search match.
+	SearchMatchBg, SearchMatchFg ranch.Color
+	// MessageUserBg and MessageUserFg paint a user message row, MessageCustomBg
+	// and MessageCustomFg a hook-injected row, and MessageCustomLabel its label.
+	MessageUserBg, MessageUserFg     ranch.Color
+	MessageCustomBg, MessageCustomFg ranch.Color
+	MessageCustomLabel               ranch.Color
+	// ToolPendingBg, ToolSuccessBg, and ToolErrorBg paint a tool execution box
+	// by state, ToolTitle its title, and ToolOutput its output text.
+	ToolPendingBg, ToolSuccessBg, ToolErrorBg ranch.Color
+	ToolTitle, ToolOutput                     ranch.Color
+	// ThinkingFg paints thinking block text.
+	ThinkingFg ranch.Color
+	// ScrollbarTrack and ScrollbarThumb paint the scrollbar.
+	ScrollbarTrack, ScrollbarThumb ranch.Color
+	// BgRaised paints a raised surface above SurfaceAlt and BgDeep a surface
+	// deeper than Background.
+	BgRaised, BgDeep ranch.Color
+	// BorderStrong draws a strong border, BorderFocus the focused outline, and
+	// BorderInverse a border that reverses the text color.
+	BorderStrong, BorderFocus, BorderInverse ranch.Color
+	// DangerBg, WarningBg, SuccessBg, and InfoBg paint a status banner.
+	DangerBg, WarningBg, SuccessBg, InfoBg ranch.Color
+	// AccentFg is text on an accent fill and AccentHover the accent fill while
+	// hovered.
+	AccentFg, AccentHover ranch.Color
+	// TextFaint is text quieter than Muted and TextInverse text contrasting
+	// with Foreground.
+	TextFaint, TextInverse ranch.Color
 	// Diff is the code diff palette.
 	Diff DiffColors
 	// Markdown is the markdown and syntax highlighting palette.

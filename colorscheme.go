@@ -72,6 +72,68 @@ const (
 	ColorGlitchB      = "glitch-b"
 )
 
+// Interaction and surface color names that Scheme.Resolve maps onto Colors.
+// A scheme sets any of them; the ones it leaves out fall back to derived
+// colors, so an existing theme keeps its look.
+const (
+	// ColorSelectedBg and ColorSelectedFg paint a selected row's background and
+	// text, such as an active list item or a picked option.
+	ColorSelectedBg = "selected-bg"
+	ColorSelectedFg = "selected-fg"
+	// ColorHoverBg paints a hovered row and ColorFocusBg a focused input row.
+	ColorHoverBg = "hover-bg"
+	ColorFocusBg = "focus-bg"
+	// ColorSearchMatchBg and ColorSearchMatchFg paint a transcript search match
+	// and its current match.
+	ColorSearchMatchBg = "search-match-bg"
+	ColorSearchMatchFg = "search-match-fg"
+	// ColorMessageUserBg and ColorMessageUserFg paint the user message row,
+	// ColorMessageCustomBg and ColorMessageCustomFg a hook-injected row, and
+	// ColorMessageCustomLabel that row's type label.
+	ColorMessageUserBg      = "message-user-bg"
+	ColorMessageUserFg      = "message-user-fg"
+	ColorMessageCustomBg    = "message-custom-bg"
+	ColorMessageCustomFg    = "message-custom-fg"
+	ColorMessageCustomLabel = "message-custom-label"
+	// ColorToolPendingBg, ColorToolSuccessBg, and ColorToolErrorBg paint a tool
+	// execution box by state, ColorToolTitle its title, and ColorToolOutput its
+	// output text.
+	ColorToolPendingBg = "tool-pending-bg"
+	ColorToolSuccessBg = "tool-success-bg"
+	ColorToolErrorBg   = "tool-error-bg"
+	ColorToolTitle     = "tool-title"
+	ColorToolOutput    = "tool-output"
+	// ColorThinkingFg paints thinking block text.
+	ColorThinkingFg = "thinking-fg"
+	// ColorScrollbarTrack and ColorScrollbarThumb paint the scrollbar track and
+	// its thumb.
+	ColorScrollbarTrack = "scrollbar-track"
+	ColorScrollbarThumb = "scrollbar-thumb"
+	// ColorBgRaised paints a raised surface above SurfaceAlt and ColorBgDeep a
+	// surface deeper than Background, such as a popover over a dialog.
+	ColorBgRaised = "bg-raised"
+	ColorBgDeep   = "bg-deep"
+	// ColorBorderStrong draws a strong border, ColorBorderFocus the focused
+	// outline, and ColorBorderInverse a border that reverses the text color.
+	ColorBorderStrong  = "border-strong"
+	ColorBorderFocus   = "border-focus"
+	ColorBorderInverse = "border-inverse"
+	// ColorDangerBg, ColorWarningBg, ColorSuccessBg, and ColorInfoBg paint a
+	// status banner background.
+	ColorDangerBg  = "danger-bg"
+	ColorWarningBg = "warning-bg"
+	ColorSuccessBg = "success-bg"
+	ColorInfoBg    = "info-bg"
+	// ColorAccentFg is text drawn on an accent fill and ColorAccentHover the
+	// accent fill while hovered.
+	ColorAccentFg    = "accent-fg"
+	ColorAccentHover = "accent-hover"
+	// ColorTextFaint is text quieter than Muted and ColorTextInverse text that
+	// contrasts with the foreground.
+	ColorTextFaint   = "text-faint"
+	ColorTextInverse = "text-inverse"
+)
+
 // Diff color names that Scheme.Resolve maps onto Colors.Diff. A scheme may
 // set any of them; the ones it leaves out fall back to the status colors and
 // the background.
@@ -269,6 +331,38 @@ func resolveRoles(tokens map[string]ranch.Color, colors Colors) Colors {
 	colors.Border = pick(ColorBorder, colors.Muted)
 	colors.BorderActive = pick(ColorBorderActive, colors.Accent)
 	colors.BorderSubtle = pick(ColorBorderSubtle, blendColor(colors.Surface, colors.Muted, 0.45))
+	colors.SelectedBg = pick(ColorSelectedBg, blendColor(colors.Accent, colors.Background, 0.20))
+	colors.SelectedFg = pick(ColorSelectedFg, colors.Foreground)
+	colors.HoverBg = pick(ColorHoverBg, blendColor(colors.SurfaceAlt, colors.Foreground, 0.06))
+	colors.FocusBg = pick(ColorFocusBg, blendColor(colors.SurfaceAlt, colors.Accent, 0.08))
+	colors.SearchMatchBg = pick(ColorSearchMatchBg, blendColor(colors.Background, colors.Warning, 0.28))
+	colors.SearchMatchFg = pick(ColorSearchMatchFg, colors.Foreground)
+	colors.MessageUserBg = pick(ColorMessageUserBg, colors.SurfaceAlt)
+	colors.MessageUserFg = pick(ColorMessageUserFg, colors.Foreground)
+	colors.MessageCustomBg = pick(ColorMessageCustomBg, blendColor(colors.Surface, colors.Secondary, 0.08))
+	colors.MessageCustomFg = pick(ColorMessageCustomFg, colors.Foreground)
+	colors.MessageCustomLabel = pick(ColorMessageCustomLabel, colors.Secondary)
+	colors.ToolPendingBg = pick(ColorToolPendingBg, colors.SurfaceAlt)
+	colors.ToolSuccessBg = pick(ColorToolSuccessBg, blendColor(colors.Background, colors.Success, 0.16))
+	colors.ToolErrorBg = pick(ColorToolErrorBg, blendColor(colors.Background, colors.Danger, 0.16))
+	colors.ToolTitle = pick(ColorToolTitle, colors.Foreground)
+	colors.ToolOutput = pick(ColorToolOutput, colors.Muted)
+	colors.ThinkingFg = pick(ColorThinkingFg, colors.Muted)
+	colors.ScrollbarTrack = pick(ColorScrollbarTrack, colors.Surface)
+	colors.ScrollbarThumb = pick(ColorScrollbarThumb, colors.Border)
+	colors.BgRaised = pick(ColorBgRaised, blendColor(colors.SurfaceAlt, colors.Foreground, 0.06))
+	colors.BgDeep = pick(ColorBgDeep, blendColor(colors.Background, colors.Danger, 0.0))
+	colors.BorderStrong = pick(ColorBorderStrong, colors.BorderActive)
+	colors.BorderFocus = pick(ColorBorderFocus, colors.Accent)
+	colors.BorderInverse = pick(ColorBorderInverse, colors.Background)
+	colors.DangerBg = pick(ColorDangerBg, blendColor(colors.Background, colors.Danger, 0.18))
+	colors.WarningBg = pick(ColorWarningBg, blendColor(colors.Background, colors.Warning, 0.18))
+	colors.SuccessBg = pick(ColorSuccessBg, blendColor(colors.Background, colors.Success, 0.18))
+	colors.InfoBg = pick(ColorInfoBg, blendColor(colors.Background, colors.Info, 0.18))
+	colors.AccentFg = pick(ColorAccentFg, colors.Background)
+	colors.AccentHover = pick(ColorAccentHover, blendColor(colors.Accent, colors.Foreground, 0.12))
+	colors.TextFaint = pick(ColorTextFaint, blendColor(colors.Muted, colors.Background, 0.25))
+	colors.TextInverse = pick(ColorTextInverse, colors.Background)
 	colors.Diff = DiffColors{
 		Added:               pick(ColorDiffAdded, colors.Success),
 		Removed:             pick(ColorDiffRemoved, colors.Danger),
