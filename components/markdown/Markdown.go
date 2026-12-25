@@ -327,6 +327,8 @@ func (r *Renderer) Reset() {
 	r.source = ""
 	r.output = Output{}
 	r.frozen = frozenState{}
+	r.renderedSource = ""
+	r.renderedWidth = -1
 	r.norm.reset()
 	r.rawIn.Reset()
 	r.normed.Reset()

@@ -68,6 +68,11 @@ func (r *Renderer) renderCurrent(width int) Output {
 		r.output.Decor = append(r.output.Decor, 0)
 	}
 	appendOutput(&r.output, tail)
+	// Bound reports the furthest stable line the frame knows: a fresh tail
+	// bound wins when it exists, otherwise the frozen head keeps its count.
+	if tail.Bound > 0 {
+		r.output.Bound = len(r.output.Lines) - len(tail.Lines) + tail.Bound
+	}
 
 	if tailBound <= 0 || tail.Bound <= 0 {
 		if tailBound > 0 {
