@@ -6,9 +6,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/charmbracelet/x/ansi"
-	ansiparser "github.com/charmbracelet/x/ansi/parser"
 )
 
 // cluster is one grapheme cluster of a styled line: the byte offset it
@@ -31,21 +28,21 @@ type clusterSpan struct{ start, end int }
 // consecutive offsets, so a cut between two entries never splits one.
 //
 // A cluster that draws no cell is left out rather than recorded. That keeps the
-// sum of the widths equal to ansi.StringWidth, which is what the fold and the
+// sum of the widths equal to xansi.StringWidth, which is what the fold and the
 // cell split trust, and it keeps every entry at least one cell wide, which is
 // what stops a cut from looping without advancing. A combining mark that opens a
 // line is the case this turns on: it has no base to merge into, so counting it as
 // a cell made a four-cell word measure five and folded a paragraph a column early.
 func clustersOf(line string) []cluster {
 	var out []cluster
-	state := ansiparser.GroundState
+	state := ansiGround
 	for i := 0; i < len(line); {
-		next, action := ansiparser.Table.Transition(state, line[i])
-		if next == ansiparser.Utf8State {
-			text, w := ansi.FirstGraphemeCluster(line[i:], ansi.GraphemeWidth)
+		next, action := ansiStep(state, line[i])
+		if next == ansiUtf8 {
+			text, w := firstCluster(line[i:])
 			if text == "" {
 				i++
-				state = ansiparser.GroundState
+				state = ansiGround
 				continue
 			}
 			if w > 0 {
@@ -53,10 +50,10 @@ func clustersOf(line string) []cluster {
 				out = append(out, cluster{at: i, w: w, r: r})
 			}
 			i += len(text)
-			state = ansiparser.GroundState
+			state = ansiGround
 			continue
 		}
-		if action == ansiparser.PrintAction {
+		if action == ansiPrint {
 			out = append(out, cluster{at: i, w: 1, r: rune(line[i])})
 		}
 		i++
@@ -121,7 +118,7 @@ func bareSpace(clusters []cluster, line string, i int) bool {
 	if i+1 < len(clusters) {
 		end = clusters[i+1].at
 	}
-	return ansi.Strip(line[clusters[i].at:end]) == " "
+	return stripANSI(line[clusters[i].at:end]) == " "
 }
 
 // isWordRune reports the characters a punct break may sit before.
@@ -176,7 +173,7 @@ func urlSpans(line string, clusters []cluster) []clusterSpan {
 			i = j
 			continue
 		}
-		if isCellURL(ansi.Strip(raw)) {
+		if isCellURL(stripANSI(raw)) {
 			out = append(out, clusterSpan{start: i, end: j})
 		}
 		i = j
@@ -329,7 +326,7 @@ func wrapOneHang(line string, width, hang int) []string {
 // the indent from the line's own leading spaces, which is what a wrapped
 // paragraph needs; a list item passes its marker width instead.
 func wrapHang(line string, width, hang int) []string {
-	if width <= 0 || ansi.StringWidth(line) <= width {
+	if width <= 0 || displayWidth(line) <= width {
 		return []string{line}
 	}
 	clusters := clustersOf(line)

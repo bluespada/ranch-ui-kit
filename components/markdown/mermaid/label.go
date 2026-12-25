@@ -6,12 +6,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/x/ansi"
+	"github.com/bluespada/ranch"
 )
 
 // charWidth measures one rune in display cells.
 func charWidth(r rune) int {
-	return ansi.StringWidth(string(r))
+	return ranch.StringWidth(string(r))
 }
 
 // labelBreakChars are the characters a too-wide word prefers to break
@@ -20,7 +20,7 @@ var labelBreakChars = []rune{'_', '-', '.', '/'}
 
 // labelWidth measures a label in display cells.
 func labelWidth(s string) int {
-	return ansi.StringWidth(s)
+	return ranch.StringWidth(s)
 }
 
 // fitLabel truncates a label to inner cells, ending it with an ellipsis.

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark/ast"
 	gtext "github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
@@ -114,7 +113,7 @@ func (e *emitter) emitLink(v *ast.Link, sb *strings.Builder) {
 	inner := e.childInline(v)
 	e.inLink = false
 	sb.WriteString(e.hyperlink(url, inner))
-	e.writeLinkSuffix(sb, url, ansi.Strip(inner))
+	e.writeLinkSuffix(sb, url, stripANSI(inner))
 	if title := string(v.Title); title != "" {
 		sb.WriteString(e.baseRun(" "))
 		sb.WriteString(linkTitleStyle(e.style.md.LinkTitle).Styled("\"" + title + "\""))
@@ -201,7 +200,7 @@ func (e *emitter) emitImage(v *ast.Image) string {
 		return e.hyperlink(url, linkURLStyle(urlStyle).Styled(url))
 	}
 	var styledAlt string
-	if len(e.resolved.image) > 0 {
+	if !e.resolved.image.empty() {
 		styledAlt = e.resolved.image.Styled(alt)
 	} else {
 		e.inLink = true
@@ -210,7 +209,7 @@ func (e *emitter) emitImage(v *ast.Image) string {
 	}
 	var sb strings.Builder
 	sb.WriteString(e.hyperlink(url, styledAlt))
-	e.writeLinkSuffix(&sb, url, ansi.Strip(alt))
+	e.writeLinkSuffix(&sb, url, stripANSI(alt))
 	return sb.String()
 }
 
@@ -227,7 +226,7 @@ func (e *emitter) hyperlink(url, run string) string {
 	}
 	id := e.linkID
 	e.linkID++
-	return ansi.SetHyperlink(url, fmt.Sprintf("id=%d", id)) + run + ansi.ResetHyperlink()
+	return setHyperlink(url, fmt.Sprintf("id=%d", id)) + run + resetHyperlink()
 }
 
 // childInline renders all inline children of a node into a string.

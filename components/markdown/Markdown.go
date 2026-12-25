@@ -2,7 +2,7 @@
 //
 // The pipeline is fixed: normalize delimiters, parse, render lines,
 // wrap to width, then apply links. The implementation uses goldmark,
-// chroma, and x/ansi. Strikethrough is strict: only ~~text~~ strikes,
+// chroma, and ranch's own text primitives. Strikethrough is strict: only ~~text~~ strikes,
 // single ~text~ stays literal so model output like ~**10%** never
 // strikes.
 package markdown
@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark"
 
 	"github.com/bluespada/ranch-ui-kit/components/markdown/lexer"
@@ -130,7 +129,7 @@ func truncateOutput(out *Output, n int) {
 func plainLines(lines []string) []string {
 	out := make([]string, len(lines))
 	for i, ln := range lines {
-		out[i] = ansi.Strip(ln)
+		out[i] = stripANSI(ln)
 	}
 	return out
 }

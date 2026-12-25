@@ -5,8 +5,6 @@ package markdown
 import (
 	"strings"
 	"unicode"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // cellBreak is one place a cell may be cut.
@@ -246,7 +244,7 @@ func max(a, b int) int {
 // cell, so a cell holding prose still fits a narrow column.
 func cellMinWidth(text string) int {
 	best := 1
-	for _, w := range cellWords(ansi.Strip(text)) {
+	for _, w := range cellWords(stripANSI(text)) {
 		if width := visibleWidth(w.text); width > best {
 			best = width
 		}
@@ -267,7 +265,7 @@ func wrapCell(text string, w int) []string {
 	if visibleWidth(text) <= w {
 		return []string{text}
 	}
-	plain := ansi.Strip(text)
+	plain := stripANSI(text)
 	words := cellWords(plain)
 	if len(words) == 0 {
 		return []string{text}
@@ -337,7 +335,7 @@ func wrapCell(text string, w int) []string {
 // leak: a word that opened a link and ended mid-link closed nothing, and every
 // word after it on the row inherited the opener.
 func styledCellSlice(scan *styledScan, styled string, word cellWord) string {
-	plain := ansi.Strip(styled)
+	plain := stripANSI(styled)
 	if word.start == 0 && word.end == len(plain) {
 		return styled
 	}

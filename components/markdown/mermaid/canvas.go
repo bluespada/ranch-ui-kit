@@ -3,7 +3,7 @@ package mermaid
 import (
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
+	"github.com/bluespada/ranch"
 )
 
 // Connection bits a cell collects from the segments crossing it.
@@ -255,14 +255,14 @@ func (c *canvas) toLines(styles Styles) ([]string, []string) {
 			}
 			text.WriteRune(r)
 			if c.cellCls[i] != runCls && run.Len() > 0 {
-				row.WriteString(set.style(runCls).Styled(run.String()))
+				row.WriteString(Styled(set.style(runCls), run.String()))
 				run.Reset()
 			}
 			runCls = c.cellCls[i]
 			run.WriteRune(r)
 		}
 		if run.Len() > 0 {
-			row.WriteString(set.style(runCls).Styled(run.String()))
+			row.WriteString(Styled(set.style(runCls), run.String()))
 		}
 		styled = append(styled, row.String())
 		plain = append(plain, strings.TrimRight(text.String(), " "))
@@ -271,12 +271,12 @@ func (c *canvas) toLines(styles Styles) ([]string, []string) {
 }
 
 // styleSet resolves one ansi style per cell class.
-type styleSet [clsCount]ansi.Style
+type styleSet [clsCount]ranch.Style
 
 // newStyleSet resolves the theme styles into per class runs.
 func newStyleSet(s Styles) styleSet {
 	return styleSet{
-		clsEmpty:     ansi.NewStyle(),
+		clsEmpty:     ranch.Style{},
 		clsBorder:    s.Border,
 		clsText:      s.NodeText,
 		clsEdge:      s.Edge,
@@ -285,9 +285,9 @@ func newStyleSet(s Styles) styleSet {
 }
 
 // style names the run style for one class.
-func (s styleSet) style(class cls) ansi.Style {
+func (s styleSet) style(class cls) ranch.Style {
 	if class < 0 || class >= clsCount {
-		return ansi.NewStyle()
+		return ranch.Style{}
 	}
 	return s[class]
 }

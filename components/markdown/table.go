@@ -5,7 +5,6 @@ package markdown
 import (
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	extensionast "github.com/yuin/goldmark/extension/ast"
 )
 
@@ -273,8 +272,8 @@ func hardFloors(data *tableData, cols int) []int {
 // widestGrapheme measures the widest single grapheme in a cell.
 func widestGrapheme(text string) int {
 	best := 0
-	for _, g := range ansi.Strip(text) {
-		if w := ansi.StringWidth(string(g)); w > best {
+	for _, g := range stripANSI(text) {
+		if w := displayWidth(string(g)); w > best {
 			best = w
 		}
 	}
@@ -384,7 +383,7 @@ func (e *emitter) drawTable(data *tableData, widths []int, aligns []extensionast
 // whole line as a single run instead would let an inline style inside a
 // cell end with a reset that strips the color off every border glyph and
 // space after it, which is what left the grid looking half painted.
-func (e *emitter) bodyLine(row [][]string, widths []int, aligns []extensionast.Alignment, bar ansi.Style) string {
+func (e *emitter) bodyLine(row [][]string, widths []int, aligns []extensionast.Alignment, bar styleRun) string {
 	var sb strings.Builder
 	for i, w := range widths {
 		sb.WriteString(bar.Styled("│"))
@@ -444,8 +443,8 @@ func truncatePlain(text string, w int) string {
 	}
 	var sb strings.Builder
 	cur := 0
-	for _, g := range ansi.Strip(text) {
-		gw := ansi.StringWidth(string(g))
+	for _, g := range stripANSI(text) {
+		gw := displayWidth(string(g))
 		if cur+gw > w-1 {
 			break
 		}
@@ -462,7 +461,7 @@ func truncatePlain(text string, w int) string {
 func visibleWidth(s string) int {
 	for i := 0; i < len(s); i++ {
 		if s[i] < 0x20 || s[i] > 0x7e {
-			return ansi.StringWidth(s)
+			return displayWidth(s)
 		}
 	}
 	return len(s)

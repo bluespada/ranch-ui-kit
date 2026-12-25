@@ -5,6 +5,7 @@ package markdown
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bluespada/ranch"
 )
@@ -183,4 +184,241 @@ func SpansLines(lines []string) [][]ranch.Span {
 		spans[i] = Spans(line)
 	}
 	return spans
+}
+
+// --- Plain ANSI string helpers: escape stepping, stripping, display width,
+// grapheme clusters, and OSC 8 hyperlinks. None of it is styling; run styles
+// come from ranch.Style in style.go.
+
+// Escape parser states and actions for nextANSIState.
+const (
+	ansiGround = iota
+	ansiEscape
+	ansiEscapeIntermediate
+	ansiCsiEntry
+	ansiCsiParam
+	ansiCsiIntermediate
+	ansiDcsEntry
+	ansiDcsString
+	ansiOscString
+	ansiUtf8
+)
+
+const (
+	ansiNone = iota
+	ansiPrint
+	ansiExecute
+	ansiCollect
+	ansiDispatch
+)
+
+// ansiStep advances one byte of the escape state machine and reports the next
+// state and action. It mirrors the subset of the ANSI parser the wrap pass
+// reads: printable ASCII stays in ground, ESC opens a sequence, a CSI runs to
+// its final byte in 0x40..0x7E, an OSC runs to BEL or ST, and a multi-byte
+// UTF-8 lead opens the UTF-8 state.
+func ansiStep(state int, b byte) (int, int) {
+	switch state {
+	case ansiGround:
+		switch {
+		case b == 0x1b:
+			return ansiEscape, ansiNone
+		case b < 0x20 || b == 0x7f:
+			return ansiGround, ansiExecute
+		case b < 0x7f:
+			return ansiGround, ansiPrint
+		case b >= 0xc2 && b <= 0xf4:
+			return ansiUtf8, ansiCollect
+		default:
+			return ansiGround, ansiExecute
+		}
+	case ansiEscape:
+		switch {
+		case b == '[':
+			return ansiCsiEntry, ansiCollect
+		case b == ']':
+			return ansiOscString, ansiCollect
+		case b == 'P' || b == '_' || b == '^':
+			return ansiDcsEntry, ansiCollect
+		case b == 'X' || b == 0x5c:
+			return ansiGround, ansiDispatch
+		case b >= 0x20 && b <= 0x2f:
+			return ansiEscapeIntermediate, ansiCollect
+		case b >= 0x30 && b <= 0x7e:
+			return ansiGround, ansiDispatch
+		default:
+			return ansiGround, ansiExecute
+		}
+	case ansiEscapeIntermediate:
+		if b >= 0x30 && b <= 0x7e {
+			return ansiGround, ansiDispatch
+		}
+		return ansiGround, ansiNone
+	case ansiCsiEntry, ansiCsiParam, ansiCsiIntermediate:
+		switch {
+		case b >= 0x40 && b <= 0x7e:
+			return ansiGround, ansiDispatch
+		case b >= 0x20 && b <= 0x2f:
+			return ansiCsiIntermediate, ansiCollect
+		case b >= 0x30 && b <= 0x3f:
+			return ansiCsiParam, ansiCollect
+		default:
+			return ansiGround, ansiNone
+		}
+	case ansiDcsEntry, ansiDcsString:
+		if b == 0x1b {
+			return ansiEscape, ansiNone
+		}
+		if b == 0x9c {
+			return ansiGround, ansiDispatch
+		}
+		return ansiDcsString, ansiNone
+	case ansiOscString:
+		if b == 0x07 {
+			return ansiGround, ansiDispatch
+		}
+		if b == 0x1b {
+			return ansiEscape, ansiNone
+		}
+		return ansiOscString, ansiNone
+	case ansiUtf8:
+		return ansiGround, ansiNone
+	}
+	return ansiGround, ansiNone
+}
+
+// stripANSI removes ANSI escape sequences from s and returns the printable
+// text that remains.
+func stripANSI(s string) string {
+	if !strings.ContainsRune(s, 0x1b) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	state := ansiGround
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if state != ansiGround {
+			state, _ = ansiStep(state, c)
+			continue
+		}
+		if c == 0x1b {
+			state, _ = ansiStep(state, c)
+			continue
+		}
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// displayWidth reports the cells s occupies when drawn. Escape sequences
+// carry no cells, and clusters are measured through ranch's width table so the
+// layout agrees with the painter.
+func displayWidth(s string) int {
+	if s == "" {
+		return 0
+	}
+	width := 0
+	state := ansiGround
+	for i := 0; i < len(s); {
+		c := s[i]
+		next, action := ansiStep(state, c)
+		if next == ansiUtf8 {
+			text, w := firstCluster(s[i:])
+			if text == "" {
+				i++
+				state = ansiGround
+				continue
+			}
+			width += w
+			i += len(text)
+			state = ansiGround
+			continue
+		}
+		if action == ansiPrint {
+			width++
+		}
+		i++
+		state = next
+	}
+	return width
+}
+
+// firstCluster returns the first grapheme cluster in s and its cell width,
+// measured through ranch's width table. Combining marks and variation
+// selectors join the base rune; a cluster that draws no cells reports width 0.
+func firstCluster(s string) (string, int) {
+	if s == "" {
+		return "", 0
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError && size == 1 {
+		return s[:1], 0
+	}
+	if r < 0x20 || (r >= 0x7f && r < 0xa0) {
+		return s[:size], 0
+	}
+	end := size
+	width := ranch.RuneWidth(r)
+	for end < len(s) {
+		nr, nsize := utf8.DecodeRuneInString(s[end:])
+		if nr == utf8.RuneError && nsize == 1 {
+			break
+		}
+		if !isClusterExtend(nr) {
+			break
+		}
+		marks := s[size : end+nsize]
+		width = ranchClusterWidth(r, marks)
+		end += nsize
+	}
+	return s[:end], width
+}
+
+// isClusterExtend reports whether r continues the grapheme cluster before it:
+// combining marks, variation selectors, ZWJ, skin tone modifiers, and the
+// keycap joiner.
+func isClusterExtend(r rune) bool {
+	switch {
+	case r == 0x200d:
+		return true
+	case r >= 0xfe00 && r <= 0xfe0f:
+		return true
+	case r >= 0xe0100 && r <= 0xe01ef:
+		return true
+	case r == 0x20e3:
+		return true
+	case r >= 0x1f3fb && r <= 0x1f3ff:
+		return true
+	case r >= 0x0300 && r <= 0x036f:
+		return true
+	}
+	return false
+}
+
+// ranchClusterWidth measures a base rune plus its marks through ranch's
+// cluster width, which already folds a variation selector or keycap into the
+// cluster.
+func ranchClusterWidth(base rune, marks string) int {
+	if strings.ContainsRune(marks, 0xfe0f) || strings.ContainsRune(marks, 0x20e3) {
+		return 2
+	}
+	return ranch.RuneWidth(base)
+}
+
+// setHyperlink returns the OSC 8 sequence that opens a hyperlink to uri.
+func setHyperlink(uri string, params ...string) string {
+	p := ""
+	if len(params) > 0 {
+		p = strings.Join(params, ":")
+	}
+	return "\x1b]8;" + p + ";" + uri + "\x07"
+}
+
+// resetHyperlink returns the OSC 8 sequence that closes a hyperlink.
+func resetHyperlink(params ...string) string {
+	return setHyperlink("", params...)
 }

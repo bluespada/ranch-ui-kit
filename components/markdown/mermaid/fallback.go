@@ -1,6 +1,10 @@
 package mermaid
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/bluespada/ranch/pkg/style"
+)
 
 // fallback draws a diagram that could not be rendered: the source in a
 // rounded box labelled with the diagram type, plus a note under the box
@@ -37,23 +41,24 @@ func fallback(src string, styles Styles, maxWidth int, tooWide bool) Art {
 	plain := make([]string, 0, len(body)+3)
 
 	tail := strings.Repeat("─", max(inner-labelWidth(title), 0))
-	styled = append(styled, border.Styled("╭")+titleStyle.Styled(title)+border.Styled(tail+"╮"))
+	styled = append(styled, Styled(border, "╭")+Styled(titleStyle, title)+Styled(border, tail+"╮"))
 	plain = append(plain, "╭"+title+tail+"╮")
 
 	for _, line := range body {
 		pad := strings.Repeat(" ", max(contentW-labelWidth(line), 0))
-		styled = append(styled, border.Styled("│ ")+textStyle.Styled(line)+border.Styled(pad+" │"))
+		styled = append(styled, Styled(border, "│ ")+Styled(textStyle, line)+Styled(border, pad+" │"))
 		plain = append(plain, "│ "+line+pad+" │")
 	}
 
 	bottom := "╰" + strings.Repeat("─", inner) + "╯"
-	styled = append(styled, border.Styled(bottom))
+	styled = append(styled, Styled(border, bottom))
 	plain = append(plain, bottom)
 
 	if tooWide {
-		hint := border.Italic(true)
+		hint := border
+		hint.Attrs |= style.Italic
 		for _, chunk := range wrapWords(tooWideHint, maxWidth) {
-			styled = append(styled, hint.Styled(chunk))
+			styled = append(styled, Styled(hint, chunk))
 			plain = append(plain, chunk)
 		}
 	}

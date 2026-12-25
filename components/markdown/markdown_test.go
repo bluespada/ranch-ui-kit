@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/bluespada/ranch"
-	"github.com/charmbracelet/x/ansi"
 )
 
 func TestRenderBasicMarkdown(t *testing.T) {
@@ -47,7 +46,7 @@ func TestRenderWrapsToWidth(t *testing.T) {
 	}
 	out := r.RenderOutput(strings.Repeat("word ", 20), 30)
 	for _, line := range out.Plain {
-		if ansi.StringWidth(line) > 30 {
+		if displayWidth(line) > 30 {
 			t.Fatalf("line %q wider than 30", line)
 		}
 	}

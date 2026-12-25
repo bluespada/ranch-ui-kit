@@ -4,7 +4,7 @@ package markdown
 
 import (
 	"github.com/alecthomas/chroma/v2"
-	"github.com/charmbracelet/x/ansi"
+	"github.com/bluespada/ranch"
 	"github.com/yuin/goldmark/ast"
 )
 
@@ -175,16 +175,14 @@ func (e *emitter) textRun(text string) string {
 // currentStyle is the style one inline run carries: the emphasis attributes
 // the ancestors asked for, then the color of the innermost link or the body
 // text.
-func (e *emitter) currentStyle() ansi.Style {
-	st := ansi.NewStyle()
+func (e *emitter) currentStyle() styleRun {
+	st := styleRun{}
 	for _, attr := range e.attrs {
 		switch attr {
 		case attrBold:
-			st = st.Bold()
-			st = append(st, e.resolved.strong...)
+			st = mergeRun(st, e.resolved.strong)
 		case attrItalic:
-			st = st.Italic(true)
-			st = append(st, e.resolved.emph...)
+			st = mergeRun(st, e.resolved.emph)
 		case attrStrike:
 			st = st.Strikethrough(true)
 		}
@@ -195,7 +193,17 @@ func (e *emitter) currentStyle() ansi.Style {
 	if e.boldRuns {
 		st = st.Bold()
 	}
-	return append(st, e.resolved.text...)
+	return mergeRun(st, e.resolved.text)
+}
+
+// mergeRun layers overlay's color and attributes onto base, so an emphasis run
+// keeps the body color's other attributes while taking the overlay's emphasis.
+func mergeRun(base, overlay styleRun) styleRun {
+	if overlay.st.Fg != ranch.ColorDefault {
+		base.st.Fg = overlay.st.Fg
+	}
+	base.st.Attrs |= overlay.st.Attrs
+	return base
 }
 
 // pushAttr opens one emphasis level.

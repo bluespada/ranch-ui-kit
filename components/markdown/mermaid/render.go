@@ -13,17 +13,27 @@ package mermaid
 import (
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
+	"github.com/bluespada/ranch"
 )
 
 // Styles carries the resolved run styles one diagram paints with. The
 // zero value draws uncolored art, which is what the tests use.
 type Styles struct {
-	Border    ansi.Style
-	NodeText  ansi.Style
-	Edge      ansi.Style
-	EdgeLabel ansi.Style
-	Title     ansi.Style
+	Border    ranch.Style
+	NodeText  ranch.Style
+	Edge      ranch.Style
+	EdgeLabel ranch.Style
+	Title     ranch.Style
+}
+
+// Styled wraps text in st's SGR sequence and a reset after it. A default style
+// returns text unchanged.
+func Styled(st ranch.Style, text string) string {
+	sgr := st.SGR()
+	if sgr == "" {
+		return text
+	}
+	return sgr + text + "\x1b[m"
 }
 
 // Art is one rendered diagram: the styled lines for the screen and the
