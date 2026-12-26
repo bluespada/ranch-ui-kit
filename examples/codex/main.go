@@ -13,6 +13,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -214,21 +215,33 @@ func (c *streamSlot) frame(theme string, config components.Text, index int, sett
 // App is the application component. MaterialKit wraps it, so main fills in the
 // theme names once the provider exists.
 type App struct {
-	store  *ranch.Store[state]
-	theme  *ranch.Store[int]
-	follow *components.Follower
-	names  []string
-	dir    string
-	done   chan struct{}
-	answer streamSlot
+	store          *ranch.Store[state]
+	theme          *ranch.Store[int]
+	follow         *components.Follower
+	names          []string
+	dir            string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	timelineCancel context.CancelFunc
+	answer         streamSlot
 	// inline reports inline drawing. The root then leaves the height to the
 	// content, so an inline frame reserves no rows.
 	inline bool
 }
 
+// OnMount creates the context every timeline worker derives from.
+func (app *App) OnMount() {
+	app.ctx, app.cancel = context.WithCancel(context.Background())
+}
+
 // OnUnmount stops the timeline ticker.
 func (app *App) OnUnmount() {
 	app.stopTimeline()
+	if app.cancel != nil {
+		app.cancel()
+		app.cancel = nil
+		app.ctx = nil
+	}
 }
 
 // OnKey implements ranch.KeyHandler: Enter submits the draft, Esc interrupts a
@@ -316,6 +329,18 @@ func escKey(key ranch.Key) bool {
 	return key.Code == ranch.KeyEsc && (key.Mods == 0 || key.Mods == ranch.ModAlt)
 }
 
+// editLatestTurn copies the turn slice before changing the newest turn, so a
+// render holding the previous snapshot never sees a field change.
+func (s *state) editLatestTurn(fn func(t *turn)) bool {
+	if len(s.Turns) == 0 {
+		return false
+	}
+	turns := append([]turn(nil), s.Turns...)
+	fn(&turns[len(turns)-1])
+	s.Turns = turns
+	return true
+}
+
 // submit sends the composer draft as a prompt or runs it as a slash command.
 // While a turn streams the draft stays in the composer and Enter does nothing.
 // It reports whether the draft was consumed.
@@ -345,15 +370,13 @@ func (app *App) submit() bool {
 func (app *App) interrupt() bool {
 	stopped := false
 	app.store.Update(func(s *state) {
-		if len(s.Turns) == 0 {
-			return
-		}
-		t := &s.Turns[len(s.Turns)-1]
-		switch t.Phase {
-		case phaseWorking, phaseCommand, phaseAnswer:
-			t.Phase = phaseInterrupted
-			stopped = true
-		}
+		s.editLatestTurn(func(t *turn) {
+			switch t.Phase {
+			case phaseWorking, phaseCommand, phaseAnswer:
+				t.Phase = phaseInterrupted
+				stopped = true
+			}
+		})
 	})
 	if stopped {
 		app.stopTimeline()
@@ -475,31 +498,35 @@ func (app *App) cycleTheme() {
 // for approval or finishes, then returns so the frame clock can go idle.
 func (app *App) startTimeline() {
 	app.stopTimeline()
-	done := make(chan struct{})
-	app.done = done
+	root := app.ctx
+	if root == nil {
+		root = context.Background()
+	}
+	ctx, cancel := context.WithCancel(root)
+	app.timelineCancel = cancel
 	tick := app.latestTick()
-	go func() {
+	ranch.Go(func() {
 		ticker := time.NewTicker(frameTick)
 		defer ticker.Stop()
 		for {
 			select {
+			case <-ctx.Done():
+				return
 			case <-ticker.C:
 				tick++
 				if app.advance(tick) {
 					return
 				}
-			case <-done:
-				return
 			}
 		}
-	}()
+	})
 }
 
-// stopTimeline stops the timeline ticker if it is running.
+// stopTimeline cancels the timeline worker if it is running.
 func (app *App) stopTimeline() {
-	if app.done != nil {
-		close(app.done)
-		app.done = nil
+	if app.timelineCancel != nil {
+		app.timelineCancel()
+		app.timelineCancel = nil
 	}
 }
 
@@ -537,19 +564,19 @@ func (app *App) advance(tick int) (finished bool) {
 		}
 		approve := app.store.Get().AutoApprove
 		app.store.Update(func(s *state) {
-			t := &s.Turns[len(s.Turns)-1]
-			t.Tick = tick
-			if approve {
-				t.Phase = phaseCommand
-			} else {
-				t.Phase = phaseApproval
-				s.Choice = choiceYes
-			}
+			s.editLatestTurn(func(t *turn) {
+				t.Tick = tick
+				if approve {
+					t.Phase = phaseCommand
+				} else {
+					t.Phase = phaseApproval
+					s.Choice = choiceYes
+				}
+			})
 		})
 		if !approve {
 			return true
 		}
-		app.follow.Pin()
 		return false
 	case phaseCommand:
 		if tick < tickCommandDone {
@@ -557,9 +584,10 @@ func (app *App) advance(tick int) (finished bool) {
 			return false
 		}
 		app.store.Update(func(s *state) {
-			t := &s.Turns[len(s.Turns)-1]
-			t.Tick = tick
-			t.Phase = phaseAnswer
+			s.editLatestTurn(func(t *turn) {
+				t.Tick = tick
+				t.Phase = phaseAnswer
+			})
 		})
 		return false
 	case phaseAnswer:
@@ -568,20 +596,21 @@ func (app *App) advance(tick int) (finished bool) {
 			// the next components.Text stream frame, so the store is written
 			// each tick while the answer streams.
 			app.store.Update(func(s *state) {
-				t := &s.Turns[len(s.Turns)-1]
-				if t.busy() {
-					t.Tick = tick
-				}
+				s.editLatestTurn(func(t *turn) {
+					if t.busy() {
+						t.Tick = tick
+					}
+				})
 			})
 			return false
 		}
 		app.store.Update(func(s *state) {
-			t := &s.Turns[len(s.Turns)-1]
-			t.Tick = tick
-			t.Phase = phaseDone
-			t.At = time.Now().Format("15:04")
+			s.editLatestTurn(func(t *turn) {
+				t.Tick = tick
+				t.Phase = phaseDone
+				t.At = time.Now().Format("15:04")
+			})
 		})
-		app.follow.Pin()
 		return true
 	}
 	return false
@@ -594,13 +623,11 @@ func (app *App) commitTick(prev, tick int) {
 		return
 	}
 	app.store.Update(func(s *state) {
-		if len(s.Turns) == 0 {
-			return
-		}
-		t := &s.Turns[len(s.Turns)-1]
-		if t.busy() {
-			t.Tick = tick
-		}
+		s.editLatestTurn(func(t *turn) {
+			if t.busy() {
+				t.Tick = tick
+			}
+		})
 	})
 }
 
@@ -610,22 +637,20 @@ func (app *App) commitTick(prev, tick int) {
 func (app *App) resolveApproval(choice int) {
 	resumed := false
 	app.store.Update(func(s *state) {
-		if len(s.Turns) == 0 {
-			return
-		}
-		t := &s.Turns[len(s.Turns)-1]
-		if t.Phase != phaseApproval {
-			return
-		}
-		if choice == choiceDecline {
-			t.Phase = phaseDeclined
-			return
-		}
-		if choice == choiceAlways {
-			s.AutoApprove = true
-		}
-		t.Phase = phaseCommand
-		resumed = true
+		s.editLatestTurn(func(t *turn) {
+			if t.Phase != phaseApproval {
+				return
+			}
+			if choice == choiceDecline {
+				t.Phase = phaseDeclined
+				return
+			}
+			if choice == choiceAlways {
+				s.AutoApprove = true
+			}
+			t.Phase = phaseCommand
+			resumed = true
+		})
 	})
 	if resumed {
 		app.follow.Pin()
@@ -688,17 +713,18 @@ func (app *App) Render() ranch.Element {
 	}
 	return ranch.Box{
 		Style:    root,
-		Children: []ranch.Element{transcriptScroll(content, app.follow.Offset), bottom},
+		Children: []ranch.Element{transcriptScroll(content, app.follow.Offset, viewport), bottom},
 	}
 }
 
 // transcriptScroll clips the transcript into the space the root leaves above
 // the bottom block.
-func transcriptScroll(content ranch.Element, offset *ranch.Store[int]) ranch.Element {
+func transcriptScroll(content ranch.Element, offset *ranch.Store[int], height int) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 		Children: []ranch.Element{
 			ranch.ScrollView{
+				Style:  ranch.ScrollStyle{Height: height},
 				Offset: offset,
 				Child:  content,
 			},
