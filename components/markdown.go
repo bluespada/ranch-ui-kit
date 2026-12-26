@@ -1,7 +1,9 @@
 package components
 
 import (
+	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch-ui-kit/components/markdown"
@@ -58,9 +60,6 @@ type Markdown struct {
 	// doc is the latest prepared snapshot. The render path writes it and
 	// readers read it through ranch.Use, so a new snapshot wakes the loop.
 	doc *ranch.Store[*markdownDoc]
-	// r is the reused renderer: it keeps the frozen prefix and highlight
-	// caches across frames, so a growing document renders only its tail.
-	r *markdown.Renderer
 	// lastReq is the request the cached doc was rendered for.
 	lastReq renderRequest
 	// cache holds the frame scratch buffers, owned by the render goroutine.
@@ -69,10 +68,56 @@ type Markdown struct {
 	// req is the latest request the worker should render, held in a store so
 	// the render goroutine hands it over without a lock.
 	req *ranch.Store[renderRequest]
-	// pending reports whether the worker still has a newer request to render.
+	// workerState is the renderer the worker reuses between requests, held in a
+	// store so only the worker reads and writes it.
+	workerState *ranch.Store[renderState]
+	// sync is the renderer used when ensure renders inline on the render
+	// goroutine, kept apart from workerState so the two paths never share one.
+	sync renderState
+	// pending reports whether a worker is running to render the latest request.
 	pending atomic.Bool
-	// workerMermaid is the mermaid mode the worker renderer was built with.
-	workerMermaid markdown.MermaidMode
+	// stream queues chunks pushed by native token streaming. Push appends from
+	// any goroutine; the worker drains them into the reused renderer's Push, so
+	// a token never rebuilds a full content string.
+	stream     *ranch.Store[[]string]
+	streamOnce sync.Once
+}
+
+// Push appends one streamed token to the document and schedules a render of the
+// growing source. It is safe from any goroutine: the chunk queue lives in a
+// store, so the update wakes the frame loop and the worker pushes the chunk into
+// the reused renderer off the loop. Use Push instead of assigning Content when
+// the source arrives in chunks.
+func (m *Markdown) Push(chunk string) {
+	if chunk == "" {
+		return
+	}
+	m.initStream()
+	m.stream.Update(func(queue *[]string) { *queue = append(*queue, chunk) })
+}
+
+// initStream creates the chunk queue once.
+func (m *Markdown) initStream() {
+	m.streamOnce.Do(func() { m.stream = ranch.NewStore[[]string](nil) })
+}
+
+// takeChunks returns the queued chunks and empties the queue in one store
+// update, so a concurrent Push never lands in a queue the worker is draining.
+func (m *Markdown) takeChunks() []string {
+	var taken []string
+	m.stream.Update(func(queue *[]string) {
+		taken = *queue
+		*queue = nil
+	})
+	return taken
+}
+
+// renderState is the reused renderer and the mermaid mode it was built with. It
+// keeps the frozen prefix and highlight caches, so a growing document renders
+// only its tail.
+type renderState struct {
+	r       *markdown.Renderer
+	mermaid markdown.MermaidMode
 }
 
 // renderRequest is one thing the component must render.
@@ -81,6 +126,9 @@ type renderRequest struct {
 	style   MarkdownStyle
 	mermaid markdown.MermaidMode
 	width   int
+	// streamVer is the chunk-queue version when the source streams natively
+	// through Push. Zero means the whole Content string is the source.
+	streamVer uint64
 }
 
 // frameCache is the render goroutine's reusable frame storage, so a steady
@@ -88,6 +136,52 @@ type renderRequest struct {
 type frameCache struct {
 	visible [][]styledRune
 	lines   [][]styledRune
+	// settled holds the settled cells of a line once its stream window has
+	// passed, so a steady frame stops transforming cells that already arrived.
+	settledDoc   *markdownDoc
+	settled      [][]styledRune
+	settledReady []bool
+	// elemDoc is the snapshot the cached element trees belong to, so a steady
+	// frame returns the same tree instead of rebuilding its lines.
+	elemDoc    *markdownDoc
+	staticElem ranch.Element
+	steadyElem ranch.Element
+}
+
+// streamAt returns the stream state at tMs for total animated runes.
+func (m *Markdown) streamAt(tMs float64, speed, total int) stream {
+	return stream{
+		style:  m.textStyle(),
+		effect: m.Effect,
+		speed:  speed,
+		window: m.window(),
+		frame:  int(tMs) / DefaultFrameMs,
+		tMs:    tMs,
+		total:  total,
+	}
+}
+
+// settledAt reports whether every rune of doc has arrived and left its settle
+// window at tMs, so visibleCellsAt returns the same stable cells for any later
+// time.
+func (m *Markdown) settledAt(doc *markdownDoc, tMs float64, speed int) bool {
+	if doc.totalAnim == 0 {
+		return true
+	}
+	if speed <= 0 {
+		return false
+	}
+	return tMs >= m.streamAt(tMs, speed, doc.totalAnim).streamEndMs()
+}
+
+// resetElements drops the cached element trees when doc changed.
+func (m *Markdown) resetElements(doc *markdownDoc) {
+	if m.cache.elemDoc == doc {
+		return
+	}
+	m.cache.elemDoc = doc
+	m.cache.staticElem = nil
+	m.cache.steadyElem = nil
 }
 
 // mermaidMode returns the configured mermaid mode or the default one.
@@ -118,10 +212,15 @@ func (m *Markdown) streamMs(speed int) int {
 // rendered runes that take stream time. The count comes from a render at a
 // nominal width: wrapping changes line breaks but not the rune count.
 func (m *Markdown) renderedRunes() int {
-	if m.doc != nil && m.lastReq.content == m.Content && m.lastReq.width > 0 {
-		if doc := m.doc.Get(); doc != nil {
-			return doc.totalAnim
+	if m.doc != nil && m.lastReq.width > 0 {
+		if m.lastReq.streamVer > 0 || m.lastReq.content == m.Content {
+			if doc := m.doc.Get(); doc != nil {
+				return doc.totalAnim
+			}
 		}
+	}
+	if m.lastReq.streamVer > 0 {
+		return 0
 	}
 	return renderCount(m.Content, m.Style, m.mermaidMode())
 }
@@ -130,14 +229,16 @@ func (m *Markdown) renderedRunes() int {
 // runes that take stream time. It counts without rendering, so StreamMs never
 // parses or blocks.
 func renderCount(content string, _ MarkdownStyle, _ markdown.MermaidMode) int {
-	runes := []rune(content)
 	n := 0
-	for i := 0; i < len(runes); i++ {
-		if runes[i] == '\\' && i+1 < len(runes) {
-			i++
+	for i := 0; i < len(content); {
+		r, size := utf8.DecodeRuneInString(content[i:])
+		i += size
+		if r == '\\' && i < len(content) {
+			_, next := utf8.DecodeRuneInString(content[i:])
+			i += next
 			continue
 		}
-		if isComponentRune(runes[i]) {
+		if isComponentRune(r) {
 			continue
 		}
 		n++
@@ -163,7 +264,11 @@ func (m *Markdown) ensure(width int) *markdownDoc {
 	// Use records the dependency on the snapshot store so a worker that
 	// publishes a new snapshot wakes the loop.
 	cur := m.doc.Use()
-	req := renderRequest{content: m.Content, style: m.Style, mermaid: m.mermaidMode(), width: width}
+	m.initStream()
+	// Use records the dependency on the chunk queue so a Push from any
+	// goroutine wakes the loop to schedule the worker.
+	m.stream.Use()
+	req := renderRequest{content: m.Content, style: m.Style, mermaid: m.mermaidMode(), width: width, streamVer: m.stream.Version()}
 	if req == m.lastReq {
 		return cur
 	}
@@ -172,48 +277,93 @@ func (m *Markdown) ensure(width int) *markdownDoc {
 		m.req = ranch.NewStore(renderRequest{})
 	}
 	m.req.Set(req)
+	if m.workerState == nil {
+		m.workerState = ranch.NewStore(renderState{})
+	}
 	if ranch.TerminalSize().Width > 0 {
 		// Inside a frame: render off the loop so a long document never stalls
 		// the TUI, and show the last snapshot until the worker publishes.
-		if m.pending.Swap(true) {
+		if !m.pending.CompareAndSwap(false, true) {
 			return cur
 		}
-		go m.worker()
+		ranch.Go(m.worker)
 		return cur
 	}
 	// Outside a frame (tests, StreamMs, headless callers) render inline.
-	doc := m.renderSync(req)
-	m.pending.Store(false)
-	return doc
-}
-
-// renderSync renders req on the calling goroutine. It is the path outside a
-// frame session, where there is no loop to protect.
-func (m *Markdown) renderSync(req renderRequest) *markdownDoc {
-	b := markdown.StyleBagFromPalette(req.style.Palette)
-	if m.r == nil || req.mermaid != m.workerMermaid {
-		m.r, _ = markdown.New(b, req.mermaid, true)
-	} else {
-		m.r.SetStyle(b)
+	if req.streamVer > 0 {
+		doc := m.streamDoc(&m.sync, req)
+		m.doc.Set(&doc)
+		return &doc
 	}
-	m.workerMermaid = req.mermaid
-	out := m.r.RenderOutput(req.content, req.width)
-	doc := buildDoc(out)
+	doc := renderDoc(&m.sync, req)
 	m.doc.Set(&doc)
 	return &doc
 }
 
-// worker renders the latest request until it matches the one it just
-// published. It keeps one renderer, so a growing document reuses the frozen
-// prefix, and runs off the render goroutine so a long document never blocks
-// the loop. The store Set wakes the frame loop to draw the result.
+// configureRenderer readies state's renderer for req, reusing it when the
+// mermaid mode is unchanged.
+func configureRenderer(state *renderState, req renderRequest) {
+	b := markdown.StyleBagFromPalette(req.style.Palette)
+	if state.r == nil || req.mermaid != state.mermaid {
+		state.r, _ = markdown.New(b, req.mermaid, true)
+	} else {
+		state.r.SetStyle(b)
+	}
+	state.mermaid = req.mermaid
+}
+
+// renderDoc renders req with state and returns the prepared snapshot, reusing
+// the renderer when the mermaid mode is unchanged.
+func renderDoc(state *renderState, req renderRequest) markdownDoc {
+	configureRenderer(state, req)
+	return buildDoc(state.r.RenderOutput(req.content, req.width))
+}
+
+// streamDoc drains the queued token chunks into the reused renderer and returns
+// the prepared snapshot of the growing stream.
+func (m *Markdown) streamDoc(state *renderState, req renderRequest) markdownDoc {
+	configureRenderer(state, req)
+	for _, chunk := range m.takeChunks() {
+		state.r.Push(chunk)
+	}
+	return buildDoc(state.r.RenderOutput(state.r.Source(), req.width))
+}
+
+// worker renders the latest request off the render goroutine, so a long
+// document never blocks the loop. It runs as a ranch.Go worker, so a panic in
+// rendering stops the loop and comes back from Render. The worker touches only
+// stores and its own renderer: the snapshot store wakes the frame loop, and the
+// worker store keeps the renderer across requests for the frozen prefix and
+// highlight caches. It exits once no newer request is pending, so it needs no
+// cancel.
 func (m *Markdown) worker() {
 	for {
 		req := m.req.Get()
-		if req.content != "" {
-			m.renderSync(req)
+		state := m.workerState.Get()
+		rendered := false
+		var doc markdownDoc
+		if req.streamVer > 0 {
+			if chunks := m.takeChunks(); len(chunks) > 0 {
+				configureRenderer(&state, req)
+				for _, chunk := range chunks {
+					state.r.Push(chunk)
+				}
+				doc = buildDoc(state.r.RenderOutput(state.r.Source(), req.width))
+				rendered = true
+			}
+		} else if req.content != "" {
+			doc = renderDoc(&state, req)
+			rendered = true
 		}
-		if !m.pending.Swap(false) {
+		if rendered {
+			m.workerState.Set(state)
+			m.doc.Set(&doc)
+		}
+		m.pending.Store(false)
+		if m.req.Get() == req {
+			return
+		}
+		if !m.pending.CompareAndSwap(false, true) {
 			return
 		}
 	}
@@ -225,7 +375,12 @@ func (m *Markdown) Static(width int) ranch.Element {
 	if doc == nil {
 		return m.empty()
 	}
-	return m.lines(doc.cells)
+	m.resetElements(doc)
+	if m.cache.staticElem != nil {
+		return m.cache.staticElem
+	}
+	m.cache.staticElem = m.lines(doc.cells)
+	return m.cache.staticElem
 }
 
 // Frame parses the document at width and returns it as a column of elements:
@@ -238,6 +393,14 @@ func (m *Markdown) Frame(width, tMs, speed int) ranch.Element {
 	if doc == nil {
 		return m.empty()
 	}
+	m.resetElements(doc)
+	if m.settledAt(doc, float64(tMs), speed) {
+		if m.cache.steadyElem != nil {
+			return m.cache.steadyElem
+		}
+		m.cache.steadyElem = m.lines(m.visibleCellsAt(doc, float64(tMs), speed))
+		return m.cache.steadyElem
+	}
 	return m.lines(m.visibleCellsAt(doc, float64(tMs), speed))
 }
 
@@ -249,7 +412,16 @@ func (m *Markdown) Live(width, sinceMs, speed int) ranch.Element {
 	if doc == nil {
 		return m.empty()
 	}
-	return m.lines(m.visibleCellsAt(doc, float64(m.liveMs(doc, sinceMs, speed)), speed))
+	m.resetElements(doc)
+	at := float64(m.liveMs(doc, sinceMs, speed))
+	if m.settledAt(doc, at, speed) {
+		if m.cache.steadyElem != nil {
+			return m.cache.steadyElem
+		}
+		m.cache.steadyElem = m.lines(m.visibleCellsAt(doc, at, speed))
+		return m.cache.steadyElem
+	}
+	return m.lines(m.visibleCellsAt(doc, at, speed))
 }
 
 // empty returns the placeholder drawn before the worker publishes its first
@@ -299,15 +471,7 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 	if doc.totalAnim == 0 {
 		return doc.cells
 	}
-	st := stream{
-		style:  m.textStyle(),
-		effect: m.Effect,
-		speed:  speed,
-		window: m.window(),
-		frame:  int(tMs) / DefaultFrameMs,
-		tMs:    tMs,
-		total:  doc.totalAnim,
-	}
+	st := m.streamAt(tMs, speed, doc.totalAnim)
 	shown := min(st.shown(), doc.totalAnim)
 	if shown <= 0 {
 		return nil
@@ -331,6 +495,16 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 		}
 		vis = min(vis, count)
 		animated := !doc.isStatic(i)
+		if vis == count {
+			if !animated {
+				out = append(out, line)
+				continue
+			}
+			if st.tMs >= st.arrivalMs(start+count-1)+st.windowMs() {
+				out = append(out, m.settledCells(doc, i, st, start))
+				continue
+			}
+		}
 		var cells []styledRune
 		if i < len(m.cache.lines) {
 			cells = m.cache.lines[i]
@@ -369,6 +543,35 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 	return out
 }
 
+// settledCells returns the fully arrived, fully settled cells of line i. It
+// caches the result per snapshot, so later frames reuse the line instead of
+// transforming every cell again.
+func (m *Markdown) settledCells(doc *markdownDoc, i int, st stream, start int) []styledRune {
+	if m.cache.settledDoc != doc {
+		m.cache.settledDoc = doc
+		m.cache.settled = make([][]styledRune, len(doc.cells))
+		m.cache.settledReady = make([]bool, len(doc.cells))
+	}
+	if m.cache.settledReady[i] {
+		return m.cache.settled[i]
+	}
+	line := doc.cells[i]
+	cells := make([]styledRune, len(line))
+	settled := st
+	settled.tMs = st.streamEndMs()
+	ti := 0
+	for k, cell := range line {
+		if doc.textMask[i][k] {
+			cell = m.effectCell(settled, start+ti, cell)
+			ti++
+		}
+		cells[k] = cell
+	}
+	m.cache.settled[i] = cells
+	m.cache.settledReady[i] = true
+	return cells
+}
+
 // effectCell applies the shared stream effect to rune j, keeping the rune's
 // markdown style as its settled look.
 func (m *Markdown) effectCell(st stream, j int, cell styledRune) styledRune {
@@ -399,7 +602,7 @@ type markdownDoc struct {
 // buildDoc converts one render into the styled cells plus the per-line tables
 // the stream reads. It runs on the parse worker, never on the render goroutine.
 func buildDoc(out markdown.Output) markdownDoc {
-	lines := markdown.SpansLines(out.Lines)
+	lines := out.Spans
 	doc := markdownDoc{
 		cells:     make([][]styledRune, len(lines)),
 		static:    out.Static,
@@ -434,14 +637,16 @@ func buildDoc(out markdown.Output) markdownDoc {
 // drawing, block elements, arrows, bullets, and layout spaces. A component's
 // cells draw whole; they never stream.
 func isComponentRune(r rune) bool {
-	switch {
-	case r == ' ' || r == '\t':
+	if r == ' ' || r == '\t' {
 		return true
-	case r >= 0x2500 && r <= 0x259f: // box drawing and block elements
+	}
+	if r >= 0x2500 && r <= 0x259f { // box drawing and block elements
 		return true
-	case r >= 0x2190 && r <= 0x21ff: // arrows
+	}
+	if r >= 0x2190 && r <= 0x21ff { // arrows
 		return true
-	case r == '•' || r == '·' || r == '‣' || r == '▪' || r == '▸' || r == '▾' || r == '▴':
+	}
+	if r == '•' || r == '·' || r == '‣' || r == '▪' || r == '▸' || r == '▾' || r == '▴' {
 		return true
 	}
 	return false

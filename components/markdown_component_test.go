@@ -77,6 +77,34 @@ func TestMarkdownStaticKeepsTheWholeDocument(t *testing.T) {
 	}
 }
 
+func TestMarkdownPushMatchesContentRender(t *testing.T) {
+	chunks := &Markdown{}
+	chunks.Push("# Title\n\n")
+	chunks.Push("Hello **world** with `code`.\n\n- one\n- two\n")
+	whole := &Markdown{Content: markdownSample}
+	if got, want := renderElement(t, chunks.Static(60)), renderElement(t, whole.Static(60)); got != want {
+		t.Fatalf("pushed render = %q, want %q", got, want)
+	}
+}
+
+type markdownApp struct {
+	md *Markdown
+}
+
+func (a markdownApp) Render() ranch.Element {
+	return a.md.Static(60)
+}
+
+func TestMarkdownPushFromWorkerRenders(t *testing.T) {
+	md := &Markdown{}
+	h := rentest.Render(t, markdownApp{md: md}, rentest.Size{Width: 60, Height: 10})
+	defer h.Close()
+	ranch.Go(func() { md.Push("# Streamed\n\nHello **world**.\n") })
+	if !h.WaitFor(func() bool { return strings.Contains(h.Text(), "Hello world.") }) {
+		t.Fatalf("screen = %q, want the pushed document", h.Text())
+	}
+}
+
 func TestMarkdownEffectSkipsFixedStructure(t *testing.T) {
 	palette := markdown.Palette{
 		Text:            ranch.ColorHex("FFFFFF"),
