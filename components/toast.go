@@ -2,7 +2,6 @@ package components
 
 import (
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/bluespada/ranch"
@@ -36,7 +35,9 @@ type Toast struct {
 
 // ToastProvider paints live toasts over its child and hides each one when its
 // duration ends on the engine clock. The application keeps one provider, wraps
-// its root with Wrap in Render, and calls Show to add a message.
+// its root with Wrap in Render, and calls Show to add a message. Toasts live in
+// a store owned by the provider, so Show is safe from any goroutine and wakes
+// the frame loop.
 type ToastProvider struct {
 	// Position is where the stack sits in the child.
 	Position ToastPosition
@@ -48,12 +49,9 @@ type ToastProvider struct {
 	// Style is the palette. Zero uses DefaultTextStyle.
 	Style TextStyle
 
-	mu     sync.Mutex
-	toasts []liveToast
-	// width and height are the child's size captured during Render, because the
-	// frame clock builds outside the render session where TerminalSize is zero.
-	width  int
-	height int
+	// toasts is the provider's own store. Wrap reads it through Use so a Show
+	// change wakes the loop and the frame picks up the new toast.
+	toasts *ranch.Store[[]liveToast]
 }
 
 // liveToast is a queued toast with its expiry on the wall clock.
@@ -65,10 +63,12 @@ type liveToast struct {
 // NewToastProvider returns a provider that places toasts at position and hides
 // them after duration unless a toast overrides it.
 func NewToastProvider(position ToastPosition, duration time.Duration) *ToastProvider {
-	return &ToastProvider{Position: position, Duration: duration}
+	return &ToastProvider{Position: position, Duration: duration, toasts: ranch.NewStore[[]liveToast](nil)}
 }
 
-// Show queues a toast.
+// Show queues a toast. It is safe from any goroutine: the store update wakes
+// the frame loop. Expired toasts are dropped here rather than in Wrap, so the
+// read in Render stays pure.
 func (p *ToastProvider) Show(toast Toast) {
 	duration := toast.Duration
 	if duration <= 0 {
@@ -77,52 +77,60 @@ func (p *ToastProvider) Show(toast Toast) {
 	if duration <= 0 {
 		duration = 3 * time.Second
 	}
-	p.mu.Lock()
-	p.toasts = append(p.toasts, liveToast{Toast: toast, expires: time.Now().Add(duration)})
-	p.mu.Unlock()
+	now := time.Now()
+	expires := now.Add(duration)
+	p.toasts.Update(func(list *[]liveToast) {
+		kept := (*list)[:0]
+		for _, live := range *list {
+			if now.Before(live.expires) {
+				kept = append(kept, live)
+			}
+		}
+		*list = append(kept, liveToast{Toast: toast, expires: expires})
+	})
 }
 
 // Wrap paints the live toasts over child and keeps the frame clock running
 // until the last one hides. It returns child alone when no toast is live.
 func (p *ToastProvider) Wrap(child ranch.Element) ranch.Element {
 	now := time.Now()
-	live := p.snapshot(now)
+	live := liveToasts(p.toasts.Use(), now)
 	if len(live) == 0 {
 		return child
 	}
-	p.width = ranch.TerminalSize().Width
-	p.height = child.Measure(ranch.Constraints{MaxWidth: p.width}).Height
+	// width and height are captured here because the frame clock builds outside
+	// the render session where TerminalSize is zero.
+	width := ranch.TerminalSize().Width
+	height := child.Measure(ranch.Constraints{MaxWidth: width}).Height
 	until := live[len(live)-1].expires.Sub(now)
 	return &Tick{
 		Start:   now,
 		UntilMs: int(until/time.Millisecond) + 1,
-		Build:   func(int) ranch.Element { return p.overlay(child) },
+		Build: func(int) ranch.Element {
+			return p.overlay(child, liveToasts(live, time.Now()), width, height)
+		},
 	}
 }
 
-// snapshot drops expired toasts and returns a copy of the live ones.
-func (p *ToastProvider) snapshot(now time.Time) []liveToast {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	kept := p.toasts[:0]
-	for _, toast := range p.toasts {
-		if now.Before(toast.expires) {
-			kept = append(kept, toast)
+// liveToasts returns the toasts that have not expired at now.
+func liveToasts(all []liveToast, now time.Time) []liveToast {
+	kept := make([]liveToast, 0, len(all))
+	for _, live := range all {
+		if now.Before(live.expires) {
+			kept = append(kept, live)
 		}
 	}
-	p.toasts = kept
-	return append([]liveToast(nil), kept...)
+	return kept
 }
 
 // overlay stacks the live toasts over child at the configured position.
-func (p *ToastProvider) overlay(child ranch.Element) ranch.Element {
-	live := p.snapshot(time.Now())
+func (p *ToastProvider) overlay(child ranch.Element, live []liveToast, width, height int) ranch.Element {
 	if len(live) == 0 {
 		return child
 	}
 	style := styleOrDefault(p.Style)
-	constraints := ranch.Constraints{MaxWidth: max(p.width-4, 1)}
-	limit := p.height * 4 / 5
+	constraints := ranch.Constraints{MaxWidth: max(width-4, 1)}
+	limit := height * 4 / 5
 	if limit <= 0 {
 		limit = 1 << 30
 	}
@@ -131,7 +139,7 @@ func (p *ToastProvider) overlay(child ranch.Element) ranch.Element {
 	// The newest toasts fill the stack first, so the oldest ones hide as soon
 	// as the stack would pass the height limit.
 	for i := len(live) - 1; i >= 0; i-- {
-		box := p.toastBox(live[i].Toast, style)
+		box := p.toastBox(live[i].Toast, style, width)
 		need := box.Measure(constraints).Height
 		if len(rows) > 0 {
 			need++
@@ -147,15 +155,15 @@ func (p *ToastProvider) overlay(child ranch.Element) ranch.Element {
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1, Align: p.alignment()},
 		Children: rows,
 	}
-	return ranch.Stack{Children: []ranch.Element{child, p.place(stack)}}
+	return ranch.Stack{Children: []ranch.Element{child, p.place(stack, width)}}
 }
 
 // alignment aligns the stack against the edge the position anchors.
 func (p *ToastProvider) alignment() ranch.Align {
-	switch p.Position {
-	case ToastTopRight, ToastBottomRight:
+	if p.Position == ToastTopRight || p.Position == ToastBottomRight {
 		return ranch.AlignEnd
-	case ToastTopCenter, ToastBottomCenter:
+	}
+	if p.Position == ToastTopCenter || p.Position == ToastBottomCenter {
 		return ranch.AlignCenter
 	}
 	return ranch.AlignStart
@@ -163,27 +171,29 @@ func (p *ToastProvider) alignment() ranch.Align {
 
 // place anchors the stack in the child. The center positions measure the stack
 // against the terminal width.
-func (p *ToastProvider) place(stack ranch.Element) ranch.Element {
-	width := p.width
+func (p *ToastProvider) place(stack ranch.Element, width int) ranch.Element {
 	size := stack.Measure(ranch.Constraints{MaxWidth: max(width-4, 1)})
 	center := max((width-size.Width)/2, 0)
-	switch p.Position {
-	case ToastTopLeft:
+	if p.Position == ToastTopLeft {
 		return ranch.Positioned{Left: 2, Top: 1, Child: stack}
-	case ToastTopCenter:
+	}
+	if p.Position == ToastTopCenter {
 		return ranch.Positioned{Left: center, Top: 1, Child: stack}
-	case ToastTopRight:
+	}
+	if p.Position == ToastTopRight {
 		return ranch.Positioned{Right: 2, Top: 1, Child: stack}
-	case ToastBottomLeft:
+	}
+	if p.Position == ToastBottomLeft {
 		return ranch.Positioned{Left: 2, Bottom: 1, Child: stack}
-	case ToastBottomCenter:
+	}
+	if p.Position == ToastBottomCenter {
 		return ranch.Positioned{Left: center, Bottom: 1, Child: stack}
 	}
 	return ranch.Positioned{Right: 2, Bottom: 1, Child: stack}
 }
 
 // toastBox draws one toast: an accent border, the glyph, and the message.
-func (p *ToastProvider) toastBox(toast Toast, style TextStyle) ranch.Element {
+func (p *ToastProvider) toastBox(toast Toast, style TextStyle, terminalWidth int) ranch.Element {
 	accent := toast.Color
 	if accent == ranch.ColorDefault {
 		accent = style.Bar
@@ -200,8 +210,8 @@ func (p *ToastProvider) toastBox(toast Toast, style TextStyle) ranch.Element {
 	if width <= 0 {
 		text := ranch.StringWidth(glyph+" ") + ranch.StringWidth(toast.Message) + 4
 		width = text
-		if p.width > 0 {
-			width = min(text, max(p.width-4, 8))
+		if terminalWidth > 0 {
+			width = min(text, max(terminalWidth-4, 8))
 		}
 	}
 	return ranch.Box{

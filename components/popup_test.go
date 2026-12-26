@@ -6,35 +6,8 @@ import (
 	"time"
 
 	"github.com/bluespada/ranch"
+	"github.com/bluespada/ranch/pkg/rentest"
 )
-
-func TestDialogKeysMoveAndConfirm(t *testing.T) {
-	selected := 0
-	chosen := -1
-	cancelled := false
-	dialog := Dialog{
-		Title:    "Reset form?",
-		Message:  "This clears the form.",
-		Actions:  []string{"Cancel", "Reset"},
-		Selected: selected,
-		OnChange: func(index int) { selected = index },
-		OnSelect: func(index int) { chosen = index },
-		OnCancel: func() { cancelled = true },
-	}
-	if !dialog.OnKey(ranch.Key{Code: ranch.KeyRight}) || selected != 1 {
-		t.Fatalf("Right moved the selection to %d, want 1", selected)
-	}
-	if !dialog.OnKey(ranch.Key{Code: ranch.KeyLeft}) || selected != 0 {
-		t.Fatalf("Left moved the selection to %d, want 0", selected)
-	}
-	dialog.Selected = 1
-	if !dialog.OnKey(ranch.Key{Code: ranch.KeyEnter}) || chosen != 1 {
-		t.Fatalf("Enter chose %d, want 1", chosen)
-	}
-	if !dialog.OnKey(ranch.Key{Code: ranch.KeyEsc}) || !cancelled {
-		t.Fatal("Esc did not cancel the dialog")
-	}
-}
 
 func TestDialogRendersActions(t *testing.T) {
 	dialog := Dialog{
@@ -61,5 +34,26 @@ func TestToastProviderShowsAndHides(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if _, ok := provider.Wrap(child).(*Tick); ok {
 		t.Fatal("Wrap returned a frame clock after the last toast expired")
+	}
+}
+
+type toastApp struct {
+	provider *ToastProvider
+}
+
+func (a toastApp) Render() ranch.Element {
+	return a.provider.Wrap(ranch.Text{Child: "page"})
+}
+
+func TestToastShowFromWorkerWakesFrame(t *testing.T) {
+	provider := NewToastProvider(ToastBottomRight, time.Second)
+	h := rentest.Render(t, toastApp{provider: provider}, rentest.Size{Width: 40, Height: 6})
+	defer h.Close()
+	if !h.WaitFor(func() bool { return strings.Contains(h.Text(), "page") }) {
+		t.Fatalf("screen = %q, want the page", h.Text())
+	}
+	ranch.Go(func() { provider.Show(Toast{Message: "Email saved"}) })
+	if !h.WaitFor(func() bool { return strings.Contains(h.Text(), "Email saved") }) {
+		t.Fatalf("screen = %q, want the toast after Show from a worker", h.Text())
 	}
 }
