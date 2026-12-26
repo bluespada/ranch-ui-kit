@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/bluespada/ranch"
+
+	"github.com/bluespada/ranch-ui-kit/components/markdown"
 )
 
 // CodeBlock renders one fenced code block with syntax highlighting: a thin
@@ -31,9 +33,60 @@ func (c CodeBlock) fence() string {
 	return b.String()
 }
 
-// block returns the markdown component for the fence.
-func (c CodeBlock) block() *Markdown {
-	return &Markdown{Content: c.fence(), Style: c.Style}
+// codeBlockKey identifies one settled code block render.
+type codeBlockKey struct {
+	lang  string
+	code  string
+	width int
+	style MarkdownStyle
+}
+
+const maxCodeBlockCache = 64
+
+// codeBlockCache keeps the rendered static element for a code block in a
+// package store whose map is replaced on write, so readers never see a map
+// being mutated. Measure and Paint then neither parse the fence nor start a
+// worker on every frame.
+var codeBlockCache = ranch.NewStore[map[codeBlockKey]ranch.Element](nil)
+
+// rendered returns the static element for the code block at width.
+func (c CodeBlock) rendered(width int) ranch.Element {
+	key := codeBlockKey{lang: c.Lang, code: c.Code, width: width, style: c.Style}
+	entries := codeBlockCache.Get()
+	if elem, ok := entries[key]; ok {
+		return elem
+	}
+	elem := c.render(width)
+	next := make(map[codeBlockKey]ranch.Element, len(entries)+1)
+	if len(entries) < maxCodeBlockCache {
+		for k, v := range entries {
+			next[k] = v
+		}
+	}
+	next[key] = elem
+	codeBlockCache.Set(next)
+	return elem
+}
+
+// render parses the fence once with the markdown renderer and returns its
+// settled lines as one column.
+func (c CodeBlock) render(width int) ranch.Element {
+	req := renderRequest{
+		content: c.fence(),
+		style:   c.Style,
+		mermaid: markdown.DefaultMermaidMode,
+		width:   width,
+	}
+	var state renderState
+	doc := renderDoc(&state, req)
+	lines := make([]ranch.Element, len(doc.cells))
+	for i, line := range doc.cells {
+		lines[i] = ranch.Spans{Lines: [][]ranch.Span{spansOf(line)}}
+	}
+	return ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
+		Children: lines,
+	}
 }
 
 // Measure implements ranch.Element by measuring the rendered code at the
@@ -43,7 +96,7 @@ func (c CodeBlock) Measure(constraints ranch.Constraints) ranch.Size {
 	if width <= 0 {
 		width = 80
 	}
-	return c.block().Static(width).Measure(constraints)
+	return c.rendered(width).Measure(constraints)
 }
 
 // Paint implements ranch.Element by painting the rendered code at the painter
@@ -54,5 +107,5 @@ func (c CodeBlock) Paint(p *ranch.Painter) {
 	if width <= 0 {
 		width = 80
 	}
-	p.Child(c.block().Static(width), ranch.Rect{Width: size.Width, Height: size.Height})
+	p.Child(c.rendered(width), ranch.Rect{Width: size.Width, Height: size.Height})
 }

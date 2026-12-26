@@ -3,6 +3,7 @@ package components
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch/pkg/rentest"
@@ -62,6 +63,12 @@ func TestCodeBlockHighlightsCode(t *testing.T) {
 	h := renderWidget(t, CodeBlock{Lang: "go", Code: "func main() {}"}, 40, 4)
 	if !h.WaitText("func main() {}") {
 		t.Fatalf("screen = %q, want the code text", h.Text())
+	}
+	time.Sleep(100 * time.Millisecond)
+	before := h.Frames()
+	time.Sleep(100 * time.Millisecond)
+	if after := h.Frames(); after != before {
+		t.Fatalf("frames grew from %d to %d, want the cached code block idle", before, after)
 	}
 }
 
