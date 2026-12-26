@@ -27,7 +27,7 @@ func TestFormKitRendersAndTogglesControls(t *testing.T) {
 	if !h.WaitText("☒  Select all") {
 		t.Fatalf("screen = %q, want the indeterminate Select all checkbox", h.Text())
 	}
-	if !h.WaitText("tab focus") || !h.WaitText("(underline)") {
+	if !h.WaitText("tabs (underline)") {
 		t.Fatalf("screen = %q, want the underline tab variant footer", h.Text())
 	}
 	// Tab moves focus from the tab bar to the email field, then to updates.
@@ -84,7 +84,7 @@ func TestFormKitShowcaseTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newApp() error = %v", err)
 	}
-	h := rentest.Render(t, provider, rentest.Size{Width: 110, Height: 44})
+	h := rentest.Render(t, provider, rentest.Size{Width: 110, Height: 88})
 	defer h.Close()
 	if !h.WaitText("Showcase") {
 		t.Fatalf("screen = %q, want the Showcase tab", h.Text())

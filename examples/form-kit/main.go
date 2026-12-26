@@ -62,10 +62,20 @@ type App struct {
 	scroll   *ranch.Store[int]
 	toasts   *components.ToastProvider
 	names    []string
+	themes   []uikit.Theme
 	focus    *ranch.Focus
 	fileTree []components.TreeItem
-	colors   uikit.Colors
 	inline   bool
+}
+
+// colors reports the palette of the active theme without storing a copy in
+// component state.
+func (app *App) colors() uikit.Colors {
+	index := app.theme.Get()
+	if index < 0 || index >= len(app.themes) {
+		return uikit.Colors{}
+	}
+	return app.themes[index].Colors()
 }
 
 // OnKey implements ranch.KeyHandler: Tab moves focus, v toggles the tab
@@ -92,7 +102,8 @@ func (app *App) OnKey(key ranch.Key) bool {
 		app.theme.Update(func(index *int) { *index = (*index + 1) % len(app.names) })
 		name := app.names[app.theme.Get()]
 		uikit.SetTheme(name)
-		app.toast("Theme: "+name, "●", app.colors.Info, 2*time.Second)
+		app.toasts.Style = app.colors().StreamStyle()
+		app.toast("Theme: "+name, "●", app.colors().Info, 2*time.Second)
 		return true
 	case 'd':
 		app.openResetDialog()
@@ -115,10 +126,10 @@ func (app *App) submitEmail() {
 	app.update(func(s *State) { s.EmailSubmitted = true })
 	email := app.state.Get().Email
 	if !strings.Contains(email, "@") {
-		app.toast("Enter a valid email address", "✕", app.colors.Danger, 0)
+		app.toast("Enter a valid email address", "✕", app.colors().Danger, 0)
 		return
 	}
-	app.toast("Email saved: "+email, "✓", app.colors.Success, 0)
+	app.toast("Email saved: "+email, "✓", app.colors().Success, 0)
 }
 
 // toast shows a message in the corner popup. A zero duration uses the provider
@@ -159,7 +170,7 @@ func (app *App) openResetDialog() {
 				s.Budget = 0.62
 			})
 			if confirmed {
-				app.toast("Form reset", "↺", app.colors.Success, 0)
+				app.toast("Form reset", "↺", app.colors().Success, 0)
 			}
 		},
 	})
@@ -172,7 +183,7 @@ type resetDialog struct {
 
 // Render implements ranch.Component with the kit Dialog.
 func (d *resetDialog) Render() ranch.Element {
-	state := ranch.Use(d.app.state, func(s *State) State { return *s })
+	state := d.app.state.Use()
 	colors := uikit.UseColors()
 	return components.Dialog{
 		Title:    "Reset form?",
@@ -192,31 +203,19 @@ func (d *resetDialog) Render() ranch.Element {
 func (app *App) Render() ranch.Element {
 	app.focus.Use()
 	themeIndex := ranch.Use(app.theme, func(index *int) int { return *index })
-	state := ranch.Use(app.state, func(s *State) State { return *s })
+	state := app.state.Use()
 	theme := uikit.UseTheme()
 	colors := uikit.UseColors()
 	style := colors.StreamStyle()
-	app.colors = colors
-	app.toasts.Style = style
 	size := ranch.TerminalSize()
 	pad := responsivePadding(size.Width)
 
-	formPage := app.formPage(colors, style, state)
-	treePage := app.treePage(colors, style, state)
-	showcasePage := app.showcasePage(colors, style, state)
-	aboutPage := ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol},
-		Children: []ranch.Element{
-			ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground}, Child: "ranch-ui-kit form controls: Field, Checkbox, Switch, RadioGroup, Select, Tabs, Tree."},
-			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "Each control is a controlled element with a Focus and ID from ranch.Focus."},
-		},
-	}
 	tabs := components.Tabs{
 		Tabs: []components.Tab{
-			{Label: "Form", Content: formPage},
-			{Label: "Tree", Content: treePage},
-			{Label: "Showcase", Content: showcasePage},
-			{Label: "About", Content: aboutPage},
+			{Label: "Form"},
+			{Label: "Tree"},
+			{Label: "Showcase"},
+			{Label: "About"},
 		},
 		Active:  state.Tab,
 		Focus:   app.focus,
@@ -228,6 +227,24 @@ func (app *App) Render() ranch.Element {
 			app.focusOrder()
 		},
 		Style: style,
+	}
+	// Build only the active page, so a hidden tab never measures its widgets
+	// (a chart or code block) on every frame.
+	switch state.Tab {
+	case tabTree:
+		tabs.Tabs[tabTree].Content = app.treePage(colors, style, state)
+	case tabShowcase:
+		tabs.Tabs[tabShowcase].Content = app.showcasePage(colors, style, state)
+	case tabAbout:
+		tabs.Tabs[tabAbout].Content = ranch.Box{
+			Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol},
+			Children: []ranch.Element{
+				ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground}, Child: "ranch-ui-kit form controls: Field, Checkbox, Switch, RadioGroup, Select, Tabs, Tree."},
+				ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "Each control is a controlled element with a Focus and ID from ranch.Focus."},
+			},
+		}
+	default:
+		tabs.Tabs[tabForm].Content = app.formPage(colors, style, state)
 	}
 	if state.TabsBoxed {
 		tabs.Variant = components.TabVariantBoxed
@@ -652,11 +669,13 @@ func newApp() (ranch.Component, *App, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	themes := provider.Themes()
-	app.names = make([]string, len(themes))
-	for i, theme := range themes {
+	list := provider.Themes()
+	app.names = make([]string, len(list))
+	app.themes = list
+	for i, theme := range list {
 		app.names[i] = theme.Name()
 	}
+	app.toasts.Style = provider.Theme().Colors().StreamStyle()
 	return provider, app, nil
 }
 
