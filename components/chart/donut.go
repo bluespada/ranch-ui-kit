@@ -34,6 +34,16 @@ var brailleBits = [2][4]uint8{
 	{0x08, 0x10, 0x20, 0x80},
 }
 
+// brailleGlyphs maps a braille bit mask to its rune string, so a painted cell
+// reuses the table instead of allocating a string per glyph.
+var brailleGlyphs [256]string
+
+func init() {
+	for i := range brailleGlyphs {
+		brailleGlyphs[i] = string(rune(0x2800 + i))
+	}
+}
+
 // Paint implements ranch.Element by painting the chart.
 func (c Donut) Paint(p *ranch.Painter) {
 	p.Child(c.tree(), ranch.Rect{Width: p.Size().Width, Height: p.Size().Height})
@@ -106,7 +116,7 @@ func (c Donut) tree() ranch.Element {
 		for x := 0; x < width; x++ {
 			glyph := " "
 			if masks[y][x] != 0 {
-				glyph = string(rune(0x2800 + int(masks[y][x])))
+				glyph = brailleGlyphs[masks[y][x]]
 			}
 			spans = appendSpan(spans, glyph, cellColors[y][x])
 		}

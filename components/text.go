@@ -178,7 +178,7 @@ func (t Text) Frames(speedIndex int) []ranch.Element {
 		if t.Progress {
 			children = append(children, t.progressRow(tMs, speed, len(runes)))
 		}
-		children = append(children, wordWrap{cells: cellsOf(t.spansAt(i, tMs, speed))})
+		children = append(children, wordWrap{cells: t.cellsAtRunes(runes, i, tMs, speed), cache: &wrapCache{}})
 		out[i] = ranch.Box{
 			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
 			Children: children,
@@ -201,7 +201,7 @@ func (t Text) Frame(tMs, speed int) ranch.Element {
 	if t.Progress {
 		children = append(children, t.progressRow(float64(tMs), speed, len(runes)))
 	}
-	children = append(children, wordWrap{cells: cellsOf(t.spansAt(tMs/t.frameMs(), float64(tMs), speed))})
+	children = append(children, wordWrap{cells: t.cellsAtRunes(runes, tMs/t.frameMs(), float64(tMs), speed), cache: &wrapCache{}})
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
 		Children: children,
@@ -233,7 +233,7 @@ func (t Text) still() ranch.Element {
 	for i, r := range runes {
 		cells[i] = styledRune{r: r, style: style}
 	}
-	return wordWrap{cells: cells}
+	return wordWrap{cells: cells, cache: &wrapCache{}}
 }
 
 // progressRow draws the stream percentage, the speed, and a bar.

@@ -16,6 +16,38 @@ type styledRune struct {
 // line at the line edge.
 type wordWrap struct {
 	cells []styledRune
+	// cache shares the last wrap result between Measure and Paint of the same
+	// frame; it is nil for a literal wordWrap, which simply wraps each call.
+	cache *wrapCache
+}
+
+// wrapCache holds one wrapped result for the width it was wrapped at, plus the
+// Spans element built from it, so a steady Paint reuses both.
+type wrapCache struct {
+	width   int
+	lines   [][]styledRune
+	ready   bool
+	element ranch.Element
+}
+
+// wrapped returns the lines wrapped at width, reusing the cached pass when the
+// width matches.
+func (w wordWrap) wrapped(width int) [][]styledRune {
+	if w.cache != nil && w.cache.ready && w.cache.width == width {
+		return w.cache.lines
+	}
+	lines := wrapCells(w.cells, width)
+	if w.cache != nil {
+		w.cache.width = width
+		w.cache.lines = lines
+		w.cache.ready = true
+		spans := make([][]ranch.Span, len(lines))
+		for i, line := range lines {
+			spans[i] = spansOf(line)
+		}
+		w.cache.element = ranch.Spans{Lines: spans}
+	}
+	return lines
 }
 
 // cellsOf flattens spans into styled runes.
@@ -36,7 +68,7 @@ func cellsOf(spans []ranch.Span) []styledRune {
 // Measure implements ranch.Element: wrap at MaxWidth and report the widest line
 // and the line count.
 func (w wordWrap) Measure(c ranch.Constraints) ranch.Size {
-	lines := wrapCells(w.cells, c.MaxWidth)
+	lines := w.wrapped(c.MaxWidth)
 	size := ranch.Size{Height: len(lines)}
 	for _, line := range lines {
 		size.Width = max(size.Width, lineWidth(line))
@@ -46,12 +78,16 @@ func (w wordWrap) Measure(c ranch.Constraints) ranch.Size {
 
 // Paint implements ranch.Element: wrap at the rect width and draw the lines.
 func (w wordWrap) Paint(p *ranch.Painter) {
-	lines := wrapCells(w.cells, p.Size().Width)
+	lines := w.wrapped(p.Size().Width)
+	rect := ranch.Rect{Width: p.Size().Width, Height: len(lines)}
+	if w.cache != nil && w.cache.element != nil {
+		p.Child(w.cache.element, rect)
+		return
+	}
 	spans := make([][]ranch.Span, len(lines))
 	for i, line := range lines {
 		spans[i] = spansOf(line)
 	}
-	rect := ranch.Rect{Width: p.Size().Width, Height: len(lines)}
 	p.Child(ranch.Spans{Lines: spans}, rect)
 }
 

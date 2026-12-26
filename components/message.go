@@ -101,14 +101,20 @@ func (m MessageContent) tree(width int, c ranch.Constraints) ranch.Element {
 			Child: elapsedColumn(m.Elapsed),
 		}
 	}
+	constraints := ranch.Constraints{MaxWidth: width, MaxHeight: c.MaxHeight, Env: c.Env}
 	present := 0
 	fixedWidth := 0
-	for _, part := range [...]ranch.Element{prefix, m.Suffix, elapsed} {
-		if part == nil {
-			continue
-		}
+	if prefix != nil {
 		present++
-		fixedWidth += part.Measure(ranch.Constraints{MaxWidth: width, MaxHeight: c.MaxHeight, Env: c.Env}).Width
+		fixedWidth += prefix.Measure(constraints).Width
+	}
+	if m.Suffix != nil {
+		present++
+		fixedWidth += m.Suffix.Measure(constraints).Width
+	}
+	if elapsed != nil {
+		present++
+		fixedWidth += elapsed.Measure(constraints).Width
 	}
 	if m.Content != nil {
 		present++
@@ -168,12 +174,14 @@ func (m MessageContent) prefixElement(style TextStyle) ranch.Element {
 		}
 	}
 	children := make([]ranch.Element, prefixFrameCount)
+	cache := &tintedCache{}
 	for i := range children {
 		children[i] = tinted{
 			child:  m.Prefix,
 			effect: m.PrefixStyle,
 			phase:  float64(i) / prefixFrameCount,
 			style:  style,
+			cache:  cache,
 		}
 	}
 	return ranch.Animate{
@@ -225,14 +233,13 @@ func elapsedColumn(elapsed time.Duration) string {
 // formatElapsed formats a message duration: milliseconds under one second,
 // tenths of a second under one minute, and minutes with seconds beyond that.
 func formatElapsed(elapsed time.Duration) string {
-	switch {
-	case elapsed < time.Second:
+	if elapsed < time.Second {
 		return fmt.Sprintf("%dms", elapsed.Milliseconds())
-	case elapsed < time.Minute:
-		return fmt.Sprintf("%.1fs", elapsed.Seconds())
-	default:
-		minutes := int(elapsed / time.Minute)
-		seconds := int((elapsed % time.Minute) / time.Second)
-		return fmt.Sprintf("%dm%02ds", minutes, seconds)
 	}
+	if elapsed < time.Minute {
+		return fmt.Sprintf("%.1fs", elapsed.Seconds())
+	}
+	minutes := int(elapsed / time.Minute)
+	seconds := int((elapsed % time.Minute) / time.Second)
+	return fmt.Sprintf("%dm%02ds", minutes, seconds)
 }

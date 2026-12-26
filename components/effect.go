@@ -60,11 +60,18 @@ func (s stream) streamEndMs() float64 {
 
 // shown reports how many runes have arrived by time tMs.
 func (s stream) shown() int {
-	count := 0
-	for j := 0; j < s.total; j++ {
-		if s.arrivalMs(j) > s.tMs {
-			break
-		}
+	if s.total <= 0 {
+		return 0
+	}
+	if s.speed <= 0 {
+		return 1
+	}
+	count := int(math.Floor(s.tMs*float64(s.speed)/1000)) + 1
+	count = min(max(count, 0), s.total)
+	for count > 0 && s.arrivalMs(count-1) > s.tMs {
+		count--
+	}
+	for count < s.total && s.arrivalMs(count) <= s.tMs {
 		count++
 	}
 	return count
@@ -127,14 +134,8 @@ func (s stream) glitch(j int, base rune, color ranch.Color) (rune, ranch.Color) 
 		return base, color
 	}
 	glyph := glitchRuneset[(h>>16)%uint64(len(glitchRuneset))]
-	out := color
-	switch (h >> 32) % 3 {
-	case 0:
-		out = s.style.GlitchA
-	case 1:
-		out = s.style.GlitchB
-	}
-	return glyph, out
+	colors := [3]ranch.Color{s.style.GlitchA, s.style.GlitchB, color}
+	return glyph, colors[(h>>32)%3]
 }
 
 // streamAt reports the stream for one Text frame at the speed of speedIndex.
@@ -170,10 +171,29 @@ func (t Text) shown(tMs float64, speed, total int) int {
 	return stream{speed: speed, window: t.window(), tMs: tMs, total: total}.shown()
 }
 
+// cellsAtRunes builds the styled cells shown at frame and tMs for runes that
+// were already decoded. It skips the intermediate spans strings a caller only
+// flattens back into cells.
+func (t Text) cellsAtRunes(runes []rune, frame int, tMs float64, speed int) []styledRune {
+	s := t.streamAt(frame, tMs, speed)
+	count := min(len(runes), s.shown())
+	cells := make([]styledRune, 0, count)
+	for j := 0; j < count; j++ {
+		glyph, color := s.glyph(j, runes[j], t.Style.Foreground)
+		cells = append(cells, styledRune{r: glyph, style: ranch.TextStyle{Color: color}})
+	}
+	return cells
+}
+
 // spansAt builds the styled runs shown at frame and tMs. Consecutive runes
 // with the same style merge into one span.
 func (t Text) spansAt(frame int, tMs float64, speed int) []ranch.Span {
-	runes := []rune(t.Content)
+	return t.spansAtRunes([]rune(t.Content), frame, tMs, speed)
+}
+
+// spansAtRunes builds the styled runs for runes that were already decoded, so a
+// caller that paints frames in a loop converts the content once.
+func (t Text) spansAtRunes(runes []rune, frame int, tMs float64, speed int) []ranch.Span {
 	s := t.streamAt(frame, tMs, speed)
 	spans := make([]ranch.Span, 0, 16)
 	var run []rune

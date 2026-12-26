@@ -56,6 +56,33 @@ type tinted struct {
 	// settled draws the finished look with no animation: full foreground and
 	// solid glyphs.
 	settled bool
+	// cache reuses the offscreen capture frame and painter across the frames
+	// of one prefix animation. It is nil for a one-off tinted and the Paint
+	// allocates the capture itself.
+	cache *tintedCache
+}
+
+// tintedCache reuses one offscreen capture frame and painter, so repeated
+// frames of a prefix animation allocate nothing.
+type tintedCache struct {
+	frame   *cellFrame
+	painter *element.Painter
+}
+
+// capture returns the offscreen frame and painter for size, reusing the cache
+// storage when present.
+func (t tinted) capture(size ranch.Size, env ranch.Env) (*cellFrame, *element.Painter) {
+	rect := ranch.Rect{Width: size.Width, Height: size.Height}
+	if t.cache == nil {
+		frame := &cellFrame{width: size.Width, height: size.Height, cells: make([]cell, size.Width*size.Height)}
+		return frame, element.NewPainterIn(frame, rect, env)
+	}
+	if t.cache.frame == nil || t.cache.frame.width != size.Width || t.cache.frame.height != size.Height {
+		t.cache.frame = &cellFrame{width: size.Width, height: size.Height, cells: make([]cell, size.Width*size.Height)}
+	}
+	clear(t.cache.frame.cells)
+	t.cache.painter = element.ResetPainter(t.cache.painter, t.cache.frame, rect, env)
+	return t.cache.frame, t.cache.painter
 }
 
 // Measure implements ranch.Element by measuring the child.
@@ -70,21 +97,17 @@ func (t tinted) Paint(p *ranch.Painter) {
 	if size.Width <= 0 || size.Height <= 0 {
 		return
 	}
-	capture := &cellFrame{
-		width:  size.Width,
-		height: size.Height,
-		cells:  make([]cell, size.Width*size.Height),
-	}
+	capture, offscreen := t.capture(size, p.Env())
 	rect := ranch.Rect{Width: size.Width, Height: size.Height}
-	offscreen := element.NewPainterIn(capture, rect, p.Env())
 	offscreen.Child(t.child, rect)
+	transform := newCellTransform(t, size.Width)
 	for y := 0; y < size.Height; y++ {
 		for x := 0; x < size.Width; x++ {
 			c := capture.cells[y*size.Width+x]
 			if c.r == 0 {
 				continue
 			}
-			glyph, fg := t.transform(c.r, c.st, x, size.Width)
+			glyph, fg := transform.apply(c.r, c.st, x)
 			st := c.st
 			st.Fg = fg
 			p.Set(x, y, glyph, st)
@@ -95,46 +118,85 @@ func (t tinted) Paint(p *ranch.Painter) {
 // transform returns the glyph and foreground color drawn for one captured
 // cell at column x of a width-cell prefix.
 func (t tinted) transform(r rune, st ranch.Style, x, width int) (rune, ranch.Color) {
+	return newCellTransform(t, width).apply(r, st, x)
+}
+
+// cellTransform holds the per-Paint values of one effect, resolved once so the
+// cell loop does not recompute them per cell.
+type cellTransform struct {
+	tinted
+	widthCells float64
+	alpha      float64
+	color      ranch.Color
+	pos        float64
+	denom      float64
+	progress   float64
+}
+
+// newCellTransform resolves the effect constants for width cells.
+func newCellTransform(t tinted, width int) cellTransform {
+	c := cellTransform{tinted: t, widthCells: float64(max(width, 1))}
+	if c.settled {
+		return c
+	}
+	if t.effect == PrefixPulsating {
+		pulse := 0.5 - 0.5*cos2Pi(t.phase)
+		c.alpha = 0.25 + 0.75*pulse
+	}
+	if t.effect == PrefixColorMorph {
+		palette := [...]ranch.Color{t.style.Foreground, t.style.Bar, t.style.GlitchB, t.style.GlitchA}
+		pos := t.phase * float64(len(palette))
+		floor := math.Floor(pos)
+		index := int(floor) % len(palette)
+		next := (index + 1) % len(palette)
+		c.color = blend(palette[index], palette[next], pos-floor)
+	}
+	if t.effect == PrefixShimmerWave {
+		waveWidth := math.Max(float64(width)/3, 1.5)
+		c.pos = t.phase*(float64(width)+2*waveWidth) - waveWidth
+		c.denom = 2 * waveWidth * waveWidth
+	}
+	if t.effect == PrefixDashedToSolidMorph {
+		c.progress = 1 - math.Abs(2*t.phase-1)
+	}
+	return c
+}
+
+// apply returns the glyph and foreground color for one cell at column x.
+func (c cellTransform) apply(r rune, st ranch.Style, x int) (rune, ranch.Color) {
 	base := st.Fg
 	if base == ranch.ColorDefault {
-		base = t.style.Foreground
+		base = c.style.Foreground
 	}
-	if t.settled {
-		if t.effect == PrefixDashedToSolidMorph {
+	if c.settled {
+		if c.effect == PrefixDashedToSolidMorph {
 			if solid, ok := solidGlyphs[r]; ok {
 				return solid, base
 			}
 		}
 		return r, base
 	}
-	switch t.effect {
-	case PrefixPulsating:
-		pulse := 0.5 - 0.5*cos2Pi(t.phase)
-		return r, blend(t.style.Background, base, 0.25+0.75*pulse)
-	case PrefixColorMorph:
-		palette := [...]ranch.Color{t.style.Foreground, t.style.Bar, t.style.GlitchB, t.style.GlitchA}
-		pos := t.phase * float64(len(palette))
-		index := int(math.Floor(pos)) % len(palette)
-		next := (index + 1) % len(palette)
-		return r, blend(palette[index], palette[next], pos-math.Floor(pos))
-	case PrefixShimmerWave:
-		waveWidth := math.Max(float64(width)/3, 1.5)
-		pos := t.phase*(float64(width)+2*waveWidth) - waveWidth
-		d := float64(x) - pos
-		glow := math.Exp(-(d * d) / (2 * waveWidth * waveWidth))
+	if c.effect == PrefixPulsating {
+		return r, blend(c.style.Background, base, c.alpha)
+	}
+	if c.effect == PrefixColorMorph {
+		return r, c.color
+	}
+	if c.effect == PrefixShimmerWave {
+		d := float64(x) - c.pos
+		glow := math.Exp(-(d * d) / c.denom)
 		return r, blend(base, white, 0.75*glow)
-	case PrefixDashedToSolidMorph:
-		progress := 1 - math.Abs(2*t.phase-1)
-		if float64(x+1)/float64(max(width, 1)) <= progress {
+	}
+	if c.effect == PrefixDashedToSolidMorph {
+		if float64(x+1)/c.widthCells <= c.progress {
 			if solid, ok := solidGlyphs[r]; ok {
 				return solid, base
 			}
 			return r, base
 		}
-		return r, blend(t.style.Background, base, 0.4)
-	default:
-		return r, base
+		return r, blend(c.style.Background, base, 0.4)
 	}
+	return r, base
 }
 
 // cos2Pi reports the cosine of 2πp.
