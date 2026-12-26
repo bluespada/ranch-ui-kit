@@ -37,7 +37,7 @@ func (r *Renderer) lexerFor(lang string) chroma.Lexer {
 // reusing the rest. The moment the fence closes it is tokenized whole once and
 // cached, so a finished block renders exactly as a one-shot render of the same
 // source would.
-func (e *emitter) highlight(lang string, body []string, closed bool) ([]string, bool) {
+func (e *emitter) highlight(lang string, body []string, closed bool) ([]styledLine, bool) {
 	if lang == "" {
 		return nil, false
 	}
@@ -97,14 +97,14 @@ const fenceLookback = 32
 type fenceMemo struct {
 	lang   string
 	stable []string
-	out    []string
+	out    []styledLine
 }
 
 // append highlights the lines body adds to the memoized fence and reports the
 // joined output. It reports false when the memo does not describe a prefix of
 // body, which is what a restarted fence, a changed language, or a rewritten body
 // looks like; the caller then tokenizes the block whole.
-func (o *fenceMemo) append(lexer chroma.Lexer, resolved resolvedStyles, lang string, body []string) ([]string, bool) {
+func (o *fenceMemo) append(lexer chroma.Lexer, resolved resolvedStyles, lang string, body []string) ([]styledLine, bool) {
 	if o.lang != lang || len(body) < len(o.stable) {
 		return nil, false
 	}
@@ -123,7 +123,7 @@ func (o *fenceMemo) append(lexer chroma.Lexer, resolved resolvedStyles, lang str
 	if rest == nil {
 		return nil, false
 	}
-	out := make([]string, 0, len(body))
+	out := make([]styledLine, 0, len(body))
 	out = append(out, o.out[:keep]...)
 	out = append(out, rest...)
 	o.store(lang, body, out)
@@ -132,7 +132,7 @@ func (o *fenceMemo) append(lexer chroma.Lexer, resolved resolvedStyles, lang str
 
 // store records a fence's highlighted lines, keeping the last line out of the
 // memo because a later delta may extend it.
-func (o *fenceMemo) store(lang string, body, out []string) {
+func (o *fenceMemo) store(lang string, body []string, out []styledLine) {
 	if len(body) == 0 {
 		o.reset()
 		return
@@ -152,19 +152,19 @@ func (o *fenceMemo) reset() {
 // tokenize runs one lexer over a body and renders each line with the syntax
 // colors. It reports nil when the lexer fails, which leaves the caller on the
 // verbatim path.
-func tokenize(lexer chroma.Lexer, resolved resolvedStyles, body []string) []string {
+func tokenize(lexer chroma.Lexer, resolved resolvedStyles, body []string) []styledLine {
 	if len(body) == 0 {
-		return []string{}
+		return []styledLine{}
 	}
 	iterator, err := lexer.Tokenise(nil, strings.Join(body, "\n"))
 	if err != nil {
 		return nil
 	}
-	var out []string
-	var line strings.Builder
+	var out []styledLine
+	var line lineBuilder
 	flush := func() {
-		out = append(out, line.String())
-		line.Reset()
+		out = append(out, line.line())
+		line = lineBuilder{}
 	}
 	for _, tok := range iterator.Tokens() {
 		style := resolved.syntax[SyntaxGroup(tok.Type.String())]
@@ -174,13 +174,13 @@ func tokenize(lexer chroma.Lexer, resolved resolvedStyles, body []string) []stri
 				flush()
 			}
 			if part != "" {
-				line.WriteString(style.Styled(part))
+				line.write(style, part)
 			}
 		}
 	}
 	flush()
 	for len(out) < len(body) {
-		out = append(out, "")
+		out = append(out, styledLine{})
 	}
 	if len(out) > len(body) {
 		out = out[:len(body)]

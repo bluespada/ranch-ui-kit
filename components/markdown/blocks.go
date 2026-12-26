@@ -78,7 +78,7 @@ func (e *emitter) emitBlocks(parent ast.Node, depth int) {
 		// there would freeze tail lines the next delta rewrites.
 		closes := e.bound > 0 && e.boundLines == 0 && start <= e.bound && stop >= e.bound
 		if havePrev && e.blockGap(cursor, start, prev, child) {
-			e.lines = append(e.lines, "")
+			e.lines = append(e.lines, styledLine{})
 		}
 		e.emitBlock(child, depth)
 		// A block may mark the boundary while it emits, which a list item does when the checkpoint
@@ -169,7 +169,7 @@ func (e *emitter) blockGap(from, to int, prev, next ast.Node) bool {
 // condition the reference checks before it draws the separator a code block
 // needs: a block that painted nothing leaves nothing to separate the code from.
 func (e *emitter) linesOpen() bool {
-	return len(e.lines) > 0 && e.lines[len(e.lines)-1] != ""
+	return len(e.lines) > 0 && !e.lines[len(e.lines)-1].empty()
 }
 
 // blockSpan reports the source byte range one block covers, descending
@@ -327,15 +327,15 @@ func (e *emitter) emitBlock(n ast.Node, depth int) {
 // emitHeading renders an ATX heading with the marker hidden and
 // the text styled by heading level.
 func (e *emitter) emitHeading(n *ast.Heading) {
-	text := e.inlineString(n)
-	if text == "" {
+	line := e.inlineString(n)
+	if line.empty() {
 		return
 	}
 	level := n.Level - 1
 	if level < 0 || level >= len(e.resolved.headings) {
 		level = 0
 	}
-	e.lines = append(e.lines, e.resolved.headings[level].Styled(text))
+	e.lines = append(e.lines, line.applyBase(e.resolved.headings[level]))
 }
 
 // emitParagraph renders one paragraph, emitting every soft line
@@ -351,17 +351,22 @@ func (e *emitter) emitTextBlock(n *ast.TextBlock) {
 
 // pushLines appends one inline run, splitting it at embedded breaks so
 // a paragraph holding a br tag or a soft line break becomes several
-// display lines instead of one string carrying a newline into the
-// frame.
-func (e *emitter) pushLines(text string) {
-	if text == "" {
+// display lines instead of one line carrying a newline into the frame.
+func (e *emitter) pushLines(line styledLine) {
+	if line.empty() {
 		return
 	}
-	parts := strings.Split(text, "\n")
-	if parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
+	start := 0
+	for i := 0; i < len(line.plain); i++ {
+		if line.plain[i] != '\n' {
+			continue
+		}
+		e.lines = append(e.lines, line.slice(start, i))
+		start = i + 1
 	}
-	e.lines = append(e.lines, parts...)
+	if start < len(line.plain) {
+		e.lines = append(e.lines, line.slice(start, len(line.plain)))
+	}
 }
 
 // softBreak renders the break the author typed at the end of one text node. By
@@ -383,15 +388,15 @@ func (e *emitter) softBreak(_ gtext.Segment) string {
 // overflowing by one bar per level.
 func (e *emitter) emitBlockquote(n *ast.Blockquote, depth int) {
 	before := len(e.lines)
-	bar := e.resolved.quoteBar.Faint().Styled("│ ")
-	barWidth := visibleWidth(bar)
+	bar := plainStyledLine("│ ", e.resolved.quoteBar.Faint())
+	barWidth := bar.width()
 	e.withWidth(barWidth, func() { e.emitBlocks(n, depth+1) })
 	for i := before; i < len(e.lines); i++ {
-		if e.lines[i] == "" {
+		if e.lines[i].empty() {
 			e.lines[i] = bar
 			continue
 		}
-		e.lines[i] = bar + e.lines[i]
+		e.lines[i] = joinStyled(bar, e.lines[i])
 	}
 	e.addDecor(before, barWidth)
 }
@@ -419,7 +424,7 @@ func (e *emitter) emitHR() {
 		width = 80
 	}
 	from := len(e.lines)
-	e.lines = append(e.lines, e.resolved.hr.Styled(strings.Repeat("─", width)))
+	e.lines = append(e.lines, plainStyledLine(strings.Repeat("─", width), e.resolved.hr))
 	e.markFixed(from)
 }
 
@@ -431,14 +436,14 @@ func (e *emitter) emitHR() {
 func (e *emitter) emitHTML(n *ast.HTMLBlock) {
 	lines := htmlLines(n, e.src)
 	if e.literalMarkup {
-		e.pushLines(strings.TrimRight(strings.Join(lines, "\n"), "\n"))
+		e.pushLines(plainStyledLine(strings.TrimRight(strings.Join(lines, "\n"), "\n"), styleRun{}))
 		return
 	}
 	text := strings.Join(strings.Fields(strip(strings.Join(lines, "\n"))), " ")
 	if text == "" {
 		return
 	}
-	e.pushLines(text)
+	e.pushLines(plainStyledLine(text, styleRun{}))
 }
 
 // htmlLines lists the text an HTML block covers: its own lines and the continuation a tag left open

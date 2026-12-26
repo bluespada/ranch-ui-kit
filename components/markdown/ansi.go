@@ -92,7 +92,9 @@ func applySGR(style ranch.TextStyle, params string) ranch.TextStyle {
 		}
 		switch {
 		case code == 0:
+			link := style.Link
 			style = ranch.TextStyle{}
+			style.Link = link
 		case code == 1:
 			style.Bold = true
 		case code == 2:
@@ -407,18 +409,4 @@ func ranchClusterWidth(base rune, marks string) int {
 		return 2
 	}
 	return ranch.RuneWidth(base)
-}
-
-// setHyperlink returns the OSC 8 sequence that opens a hyperlink to uri.
-func setHyperlink(uri string, params ...string) string {
-	p := ""
-	if len(params) > 0 {
-		p = strings.Join(params, ":")
-	}
-	return "\x1b]8;" + p + ";" + uri + "\x07"
-}
-
-// resetHyperlink returns the OSC 8 sequence that closes a hyperlink.
-func resetHyperlink(params ...string) string {
-	return setHyperlink("", params...)
 }

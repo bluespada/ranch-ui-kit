@@ -22,9 +22,9 @@ const (
 type emitter struct {
 	style    *StyleBag
 	resolved resolvedStyles
-	codes    map[string][]string
+	codes    map[string][]styledLine
 	src      []byte
-	lines    []string
+	lines    []styledLine
 	// blocks records the code blocks this render produced, in document
 	// order, so a copy can hand back the body as written.
 	blocks []CodeBlock
@@ -42,9 +42,12 @@ type emitter struct {
 	// inLink reports whether the inline pass is inside a link, whose color
 	// and underline every run it holds carries.
 	inLink bool
-	osc8   bool
-	width  int
-	lexers func(string) chroma.Lexer
+	// linkURL is the target the link being emitted points at. When osc8 is
+	// enabled, the runs inside the link carry it as their Link style.
+	linkURL string
+	osc8    bool
+	width   int
+	lexers  func(string) chroma.Lexer
 	// open is the renderer's memo for the fence currently streaming. It lives
 	// on the renderer rather than the emitter because one render builds a fresh
 	// emitter, while a streamed fence spans many renders.
@@ -125,51 +128,63 @@ func (e *emitter) staticFlags() []bool {
 // string, applying StyleBag colors inline, and reports the code blocks
 // it found. src is the exact transformed text doc was parsed from, so
 // inline nodes can slice their bytes back out without a lookup.
-func (r *Renderer) renderLines(doc *ast.Document, src []byte, width int, bound int) Output {
+func (r *Renderer) renderLines(doc *ast.Document, src []byte, width int, bound int) renderedBlock {
 	if doc == nil {
-		return Output{}
+		return renderedBlock{}
 	}
-	e := &emitter{
-		style:    &r.style,
-		resolved: r.resolved,
-		codes:    r.codeCache,
-		osc8:     r.osc8,
-		width:    width,
-		lexers:   r.lexerFor,
-		open:     &r.fenceMemo,
-		src:      src,
-	}
-	e.bound = bound
-	e.keepSoftBreak = r.softBreak
-	e.literalMarkup = r.literalMarkup
+	e := r.resetEmitter(src, width, bound)
 	e.emitBlocks(doc, 0)
-	return Output{Lines: e.lines, Blocks: e.blocks, Bound: e.boundLines, Static: e.staticFlags(), Decor: e.decorFlags()}
+	flags := growBools(r.scratch.preStatic, len(e.lines))
+	r.scratch.preStatic = flags
+	fillStaticFlags(flags, e.fixed)
+	decor := growInts(r.scratch.preDecor, len(e.lines))
+	r.scratch.preDecor = decor
+	copy(decor, e.decor)
+	return renderedBlock{lines: e.lines, blocks: e.blocks, bound: e.boundLines, static: flags, decor: decor}
 }
 
-// baseRun wraps a span in the body text color, inheriting the terminal
-// default when the token is empty.
-//
-// The base run carries no emphasis and no link color: it is for the
-// structural text around a link, like the parentheses around its URL.
-func (e *emitter) baseRun(text string) string {
-	if text == "" {
-		return ""
+// resetEmitter readies the reusable emitter for one render, keeping the
+// emitter's slice capacities and clearing every other field.
+func (r *Renderer) resetEmitter(src []byte, width, bound int) *emitter {
+	e := &r.scratch.emitter
+	lines := e.lines[:0]
+	blocks := e.blocks[:0]
+	attrs := e.attrs[:0]
+	fixed := e.fixed[:0]
+	decor := e.decor[:0]
+	*e = emitter{
+		style:         &r.style,
+		resolved:      r.resolved,
+		codes:         r.codeCache,
+		osc8:          r.osc8,
+		width:         width,
+		lexers:        r.lexerFor,
+		open:          &r.fenceMemo,
+		src:           src,
+		bound:         bound,
+		keepSoftBreak: r.softBreak,
+		literalMarkup: r.literalMarkup,
 	}
-	return e.resolved.text.Styled(text)
+	e.lines = lines
+	e.blocks = blocks
+	e.attrs = attrs
+	e.fixed = fixed
+	e.decor = decor
+	return e
 }
 
-// textRun styles one run of inline text.
-//
-// The run carries the emphasis its ancestors asked for and the color of
-// the innermost link, or the body color when no link is open. A color and
-// an attribute are separate categories in the terminal, so they do not
-// fight: a link inside a bold run stays bold and keeps the link's own
-// color.
-func (e *emitter) textRun(text string) string {
-	if text == "" {
-		return ""
+// fillStaticFlags marks the ranges in fixed as true in flags.
+func fillStaticFlags(flags []bool, fixed []lineRange) {
+	for _, r := range fixed {
+		for i := max(r.from, 0); i < min(r.to, len(flags)); i++ {
+			flags[i] = true
+		}
 	}
-	return e.currentStyle().Styled(text)
+}
+
+// baseRun styles one structural text run in the body text color.
+func (e *emitter) baseStyle() styleRun {
+	return e.resolved.text
 }
 
 // currentStyle is the style one inline run carries: the emphasis attributes
@@ -188,7 +203,11 @@ func (e *emitter) currentStyle() styleRun {
 		}
 	}
 	if e.inLink {
-		return fg(st, e.style.md.Link).Underline(true)
+		st = fg(st, e.style.md.Link).Underline(true)
+		if e.osc8 && e.linkURL != "" {
+			st.st.Link = e.linkURL
+		}
+		return st
 	}
 	if e.boldRuns {
 		st = st.Bold()

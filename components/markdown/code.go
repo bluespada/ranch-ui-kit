@@ -21,7 +21,7 @@ func (e *emitter) emitIndentedCode(n *ast.CodeBlock) {
 		body = append(body, codeLine(n.Lines().At(i), e.src))
 	}
 	from := len(e.lines)
-	e.lines = append(e.lines, e.verbatimCode(expandTabsAll(body))...)
+	e.lines = append(e.lines, e.verbatimCode(body)...)
 	e.recordBlock("", body, from)
 }
 
@@ -95,20 +95,12 @@ func (e *emitter) recordBlock(info string, body []string, from int) {
 	}
 }
 
-// codeLine paints one code body line in the code block color. The
-// block surface paints over the block's whole line range afterwards,
-// so no code line carries a background of its own and an empty body
-// line stays empty.
-func (e *emitter) codeLine(text string) string {
-	return e.resolved.codeBlock.Styled(text)
-}
-
 // verbatimCode paints a code body line by line with the code color,
 // the path a bare or unknown fence takes.
-func (e *emitter) verbatimCode(body []string) []string {
-	out := make([]string, 0, len(body))
+func (e *emitter) verbatimCode(body []string) []styledLine {
+	out := make([]styledLine, 0, len(body))
 	for _, ln := range body {
-		out = append(out, e.codeLine(ln))
+		out = append(out, plainStyledLine(ExpandTabs(ln), e.resolved.codeBlock))
 	}
 	return out
 }
@@ -131,12 +123,14 @@ func (e *emitter) emitMermaid(body []string) {
 	art, ok := mermaid.Render(strings.Join(body, "\n"), e.resolved.diagram, e.width)
 	if !ok {
 		from := len(e.lines)
-		e.lines = append(e.lines, e.verbatimCode(expandTabsAll(body))...)
+		e.lines = append(e.lines, e.verbatimCode(body)...)
 		e.recordBlock("", body, from)
 		return
 	}
 	from := len(e.lines)
-	e.lines = append(e.lines, art.Styled...)
+	for _, ln := range art.Styled {
+		e.lines = append(e.lines, styledLineFromANSI(ln))
+	}
 	e.markFixed(from)
 	e.recordBlock(mermaidInfo, body, from)
 }

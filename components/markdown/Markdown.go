@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/bluespada/ranch"
 	"github.com/yuin/goldmark"
 
 	"github.com/bluespada/ranch-ui-kit/components/markdown/lexer"
@@ -47,6 +48,11 @@ type Output struct {
 	Lines  []string
 	Plain  []string
 	Blocks []CodeBlock
+	// Spans holds the same lines as structured ranch spans, so a component
+	// draws structured styles directly instead of parsing ANSI. Lines stays
+	// as the parity projection for callers and tests that read the styled
+	// string form.
+	Spans [][]ranch.Span
 	// Bound is the number of leading lines that lie before the frozen boundary, or
 	// 0 when the render has no boundary to mark. It tells the frozen head how much
 	// of the output is stable.
@@ -87,6 +93,7 @@ func appendOutput(out *Output, tail Output) {
 	}
 	out.Lines = append(out.Lines, tail.Lines...)
 	out.Plain = append(out.Plain, tail.Plain...)
+	out.Spans = append(out.Spans, tail.Spans...)
 	out.Static = append(out.Static, tail.Static...)
 	out.Decor = append(out.Decor, tail.Decor...)
 	for _, b := range tail.Blocks {
@@ -107,6 +114,7 @@ func truncateOutput(out *Output, n int) {
 		n = len(out.Lines)
 	}
 	out.Lines = out.Lines[:n]
+	out.Spans = out.Spans[:min(len(out.Spans), n)]
 	if len(out.Plain) > n {
 		out.Plain = out.Plain[:n]
 	}
@@ -125,15 +133,6 @@ func truncateOutput(out *Output, n int) {
 	out.Blocks = kept
 }
 
-// plainLines strips the styling from a frame's lines for selection.
-func plainLines(lines []string) []string {
-	out := make([]string, len(lines))
-	for i, ln := range lines {
-		out[i] = stripANSI(ln)
-	}
-	return out
-}
-
 // Renderer renders markdown text into styled lines. It is
 // loop-owned: one goroutine drives Push and Render, with no locks
 // and no background work. It keeps one accumulated source, one
@@ -147,7 +146,7 @@ type Renderer struct {
 	mermaid   MermaidMode
 	osc8      bool
 	lexers    lexer.Cache
-	codeCache map[string][]string
+	codeCache map[string][]styledLine
 	// fenceMemo memoizes the fence currently streaming so a delta highlights only
 	// the lines it added. It is renderer state, not per-emitter, because a
 	// streamed fence spans many renders.
@@ -193,6 +192,85 @@ type Renderer struct {
 	// an operator writing <div /> is describing markup, and a renderer that swallowed it left a blank
 	// row. A reasoning body or an answer leaves it off, so a tag there never reaches the reader.
 	literalMarkup bool
+	// scratch is the reusable storage one render fills, so a streaming delta
+	// reuses the emitter and wrap slices instead of allocating them again. Its
+	// contents belong to the render in progress and are copied into output
+	// before the next render resets them.
+	scratch renderScratch
+}
+
+// renderScratch is the per-render reusable storage. Every slice is cleared with
+// its capacity kept, like grok's MarkdownBuffers.
+type renderScratch struct {
+	emitter   emitter
+	starts    []int
+	wrapped   []styledLine
+	preStatic []bool
+	preDecor  []int
+	static    []bool
+	decor     []int
+	blocks    []CodeBlock
+	outLines  []string
+	outPlain  []string
+	outSpans  [][]ranch.Span
+}
+
+// renderedBlock is one render pass before projection to Output: structured
+// lines plus the block metadata the stream pipeline tracks.
+type renderedBlock struct {
+	lines  []styledLine
+	blocks []CodeBlock
+	bound  int
+	static []bool
+	decor  []int
+}
+
+// growStrings returns a slice of length n, reusing dst's storage when it has
+// room. Stale strings are cleared so a reused scratch slice never pins them.
+func growStrings(dst []string, n int) []string {
+	if cap(dst) < n {
+		return make([]string, n)
+	}
+	dst = dst[:n]
+	clear(dst)
+	return dst
+}
+
+// growSpans returns a slice of length n, reusing dst's storage when it has
+// room. Stale entries are cleared so a reused scratch slice never pins them.
+func growSpans(dst [][]ranch.Span, n int) [][]ranch.Span {
+	if cap(dst) < n {
+		return make([][]ranch.Span, n)
+	}
+	dst = dst[:n]
+	clear(dst)
+	return dst
+}
+
+// project turns structured lines into the Output contract: the plain text, the
+// ranch spans the component draws, the SGR projection tests read, and the block
+// metadata.
+func (r *Renderer) project(br renderedBlock) Output {
+	lines := growStrings(r.scratch.outLines, len(br.lines))
+	plain := growStrings(r.scratch.outPlain, len(br.lines))
+	spans := growSpans(r.scratch.outSpans, len(br.lines))
+	for i, ln := range br.lines {
+		lines[i] = ln.ansi()
+		plain[i] = ln.plain
+		spans[i] = ln.ranchSpans()
+	}
+	r.scratch.outLines = lines
+	r.scratch.outPlain = plain
+	r.scratch.outSpans = spans
+	return Output{
+		Lines:  lines,
+		Plain:  plain,
+		Spans:  spans,
+		Blocks: br.blocks,
+		Bound:  br.bound,
+		Static: br.static,
+		Decor:  br.decor,
+	}
 }
 
 // New builds a renderer with the resolved style bag, mermaid mode,
@@ -207,7 +285,7 @@ func New(style StyleBag, mermaid MermaidMode, osc8 bool) (*Renderer, error) {
 		mermaid:  mermaid,
 		osc8:     osc8,
 
-		codeCache: map[string][]string{},
+		codeCache: map[string][]styledLine{},
 		width:     80,
 	}
 	// The normalizer's zero value is not its start state: atLineStart must be true so a
@@ -393,41 +471,45 @@ const DefaultMermaidMode = MermaidStreaming
 // cells. Wrapping preserves style and hyperlink scope across the
 // break by keeping the line's leading indent and re-opening styles
 // on the continuation line.
-func (r *Renderer) wrapLines(out Output, width int) Output {
+func (r *Renderer) wrapLines(br renderedBlock, width int) renderedBlock {
 	if width <= 0 {
 		width = r.width
 	}
 	if width <= 0 {
-		return out
+		return br
 	}
-	// starts[i] is the first wrapped line the source line i produced, so
-	// a code block's line range moves with the wrapping instead of
-	// pointing at the wrong lines once a long line splits.
-	starts := make([]int, len(out.Lines)+1)
-	wrapped := make([]string, 0, len(out.Lines))
-	for i, ln := range out.Lines {
+	// starts[i] is the first wrapped line the source line i produced, so a
+	// code block's line range moves with the wrapping instead of pointing at
+	// the wrong lines once a long line splits.
+	starts := growInts(r.scratch.starts, len(br.lines)+1)
+	r.scratch.starts = starts
+	wrapped := r.scratch.wrapped[:0]
+	for i, ln := range br.lines {
 		starts[i] = len(wrapped)
 		wrapped = append(wrapped, wrapOne(ln, width)...)
 	}
-	starts[len(out.Lines)] = len(wrapped)
-	static := make([]bool, len(wrapped))
-	decor := make([]int, len(wrapped))
-	for i := range out.Static {
-		if !out.Static[i] {
+	starts[len(br.lines)] = len(wrapped)
+	r.scratch.wrapped = wrapped
+	static := growBools(r.scratch.static, len(wrapped))
+	r.scratch.static = static
+	decor := growInts(r.scratch.decor, len(wrapped))
+	r.scratch.decor = decor
+	for i := range br.static {
+		if !br.static[i] {
 			continue
 		}
 		for j := starts[i]; j < starts[i+1]; j++ {
 			static[j] = true
 		}
 	}
-	for i := range out.Decor {
-		if out.Decor[i] > 0 && starts[i] < len(wrapped) {
-			decor[starts[i]] = out.Decor[i]
+	for i := range br.decor {
+		if br.decor[i] > 0 && starts[i] < len(wrapped) {
+			decor[starts[i]] = br.decor[i]
 		}
 	}
-	blocks := make([]CodeBlock, 0, len(out.Blocks))
-	for _, b := range out.Blocks {
-		if b.From < 0 || b.To > len(out.Lines) || b.From >= b.To {
+	blocks := r.scratch.blocks[:0]
+	for _, b := range br.blocks {
+		if b.From < 0 || b.To > len(br.lines) || b.From >= b.To {
 			continue
 		}
 		b.From, b.To = starts[b.From], starts[b.To]
@@ -435,24 +517,38 @@ func (r *Renderer) wrapLines(out Output, width int) Output {
 			blocks = append(blocks, b)
 		}
 	}
+	r.scratch.blocks = blocks
 	// The boundary line count is remapped through the fold: the emitter marks it in
 	// pre-wrap line units, but the truncate-and-append path indexes tail.Lines, which
 	// holds wrapped rows. A boundary block that wraps to several rows would otherwise
 	// undercount the stable prefix and drop its last rows on the next delta.
-	bound := out.Bound
-	if bound > len(out.Lines) {
-		bound = len(out.Lines)
+	bound := br.bound
+	if bound > len(br.lines) {
+		bound = len(br.lines)
 	}
-	return Output{Lines: wrapped, Blocks: blocks, Bound: starts[bound], Static: static, Decor: decor}
+	return renderedBlock{lines: wrapped, blocks: blocks, bound: starts[bound], static: static, decor: decor}
 }
 
-// applyLinks is a pass-through. The OSC 8 sequences are written into the
-// line by the inline pass itself, because the frame handed to the terminal
-// is the styled string and the escapes have to travel with it through the
-// wrap. A renderer built without OSC 8 capability never writes them, so
-// nothing is stripped here.
-func (r *Renderer) applyLinks(out Output) Output {
-	return out
+// growInts returns a zeroed slice of length n, reusing dst's storage when it
+// has room.
+func growInts(dst []int, n int) []int {
+	if cap(dst) < n {
+		return make([]int, n)
+	}
+	dst = dst[:n]
+	clear(dst)
+	return dst
+}
+
+// growBools returns a zeroed slice of length n, reusing dst's storage when it
+// has room.
+func growBools(dst []bool, n int) []bool {
+	if cap(dst) < n {
+		return make([]bool, n)
+	}
+	dst = dst[:n]
+	clear(dst)
+	return dst
 }
 
 // SetStyle replaces the resolved style bag and repaints every
@@ -475,7 +571,7 @@ func (r *Renderer) CacheBytes() int {
 	n := len(r.source) + r.rawIn.Len() + r.normed.Len()
 	for _, lines := range r.codeCache {
 		for _, ln := range lines {
-			n += len(ln)
+			n += len(ln.plain)
 		}
 	}
 	return n

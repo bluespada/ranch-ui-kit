@@ -1,5 +1,5 @@
-// This file is wrapping: where a styled line may be cut, how a hanging indent is measured,
-// and how the SGR state at the cut is carried onto the continuation.
+// This file is wrapping: where a styled line may be cut, how a hanging indent
+// is measured, and how the plain text of a structured line folds to a width.
 package markdown
 
 import (
@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// cluster is one grapheme cluster of a styled line: the byte offset it
-// starts at, the display cells it occupies, and its first rune for break
+// cluster is one grapheme cluster of a plain line: the byte offset it starts
+// at, the display cells it occupies, and its first rune for break
 // classification. A cluster always occupies at least one cell, because a
 // zero-width entry would let a cut loop without advancing.
 type cluster struct {
@@ -21,52 +21,31 @@ type cluster struct {
 // clusterSpan is a half-open range of cluster indexes.
 type clusterSpan struct{ start, end int }
 
-// clustersOf walks a styled line and returns one entry per display
-// cluster. x/ansi decides what counts as a cell: an SGR run or an OSC 8
-// hyperlink carries none, a combining mark merges into the cluster
-// before it, and a wide glyph stays one entry. Escape bytes live between
-// consecutive offsets, so a cut between two entries never splits one.
-//
-// A cluster that draws no cell is left out rather than recorded. That keeps the
-// sum of the widths equal to xansi.StringWidth, which is what the fold and the
-// cell split trust, and it keeps every entry at least one cell wide, which is
-// what stops a cut from looping without advancing. A combining mark that opens a
-// line is the case this turns on: it has no base to merge into, so counting it as
-// a cell made a four-cell word measure five and folded a paragraph a column early.
-func clustersOf(line string) []cluster {
-	var out []cluster
-	state := ansiGround
-	for i := 0; i < len(line); {
-		next, action := ansiStep(state, line[i])
-		if next == ansiUtf8 {
-			text, w := firstCluster(line[i:])
-			if text == "" {
-				i++
-				state = ansiGround
-				continue
-			}
-			if w > 0 {
-				r, _ := utf8.DecodeRuneInString(text)
-				out = append(out, cluster{at: i, w: w, r: r})
-			}
-			i += len(text)
-			state = ansiGround
+// clustersOfPlain returns one entry per display cluster of a plain line.
+// Combining marks merge into the cluster before them, wide glyphs stay one
+// entry, and clusters that draw no cells are left out.
+func clustersOfPlain(text string) []cluster {
+	out := make([]cluster, 0, len(text))
+	for i := 0; i < len(text); {
+		clusterText, w := firstCluster(text[i:])
+		if clusterText == "" {
+			i++
 			continue
 		}
-		if action == ansiPrint {
-			out = append(out, cluster{at: i, w: 1, r: rune(line[i])})
+		if w > 0 {
+			r, _ := utf8.DecodeRuneInString(clusterText)
+			out = append(out, cluster{at: i, w: w, r: r})
 		}
-		i++
-		state = next
+		i += len(clusterText)
 	}
 	return out
 }
 
-// byteAt maps a cluster index to the byte offset where that cluster
-// starts; one past the last cluster maps to the end of the line.
-func byteAt(clusters []cluster, line string, i int) int {
+// byteAt maps a cluster index to the byte offset where that cluster starts;
+// one past the last cluster maps to the end of the line.
+func byteAt(clusters []cluster, text string, i int) int {
 	if i >= len(clusters) {
-		return len(line)
+		return len(text)
 	}
 	return clusters[i].at
 }
@@ -84,41 +63,28 @@ func indentCells(clusters []cluster) int {
 	return n
 }
 
-// skipSpaces advances past the space run a cut landed on and reports the byte the next
-// row starts reading at, which is the byte after the last space dropped rather than the
-// next visible cluster: the escape sequence that opens that cluster sits between the two,
-// so resuming at the cluster cuts the color or the hyperlink off the run it opens.
-func skipSpaces(clusters []cluster, line string, i int) (next, resume int) {
-	for next = i; next < len(clusters); next++ {
-		if !bareSpace(clusters, line, next) {
-			break
-		}
-	}
-	if next >= len(clusters) {
-		return next, len(line)
-	}
-	if next > i {
-		return next, clusters[next-1].at + 1
-	}
-	return next, clusters[next].at
-}
-
-// bareSpace reports whether one cluster draws a space and nothing else, which is the only
-// shape a fold may drop when it re-indents a continuation.
-//
-// The test reads the visible text, not the byte span: a space the next run's escape
-// sequence follows is one cluster carrying those bytes, and a byte-span test rejected it,
-// leaving the separator on the row the fold had opened. A space a combining mark follows
-// is one cluster too, and that mark stays.
-func bareSpace(clusters []cluster, line string, i int) bool {
+// bareSpace reports whether one cluster draws a single space and nothing
+// else, which is the only shape a fold may drop when it re-indents a
+// continuation.
+func bareSpace(clusters []cluster, text string, i int) bool {
 	if clusters[i].r != ' ' {
 		return false
 	}
-	end := len(line)
+	end := len(text)
 	if i+1 < len(clusters) {
 		end = clusters[i+1].at
 	}
-	return stripANSI(line[clusters[i].at:end]) == " "
+	return text[clusters[i].at:end] == " "
+}
+
+// skipSpaces advances past the space run a cut landed on and returns the
+// cluster index the next row starts reading at.
+func skipSpaces(clusters []cluster, text string, i int) int {
+	next := i
+	for next < len(clusters) && bareSpace(clusters, text, next) {
+		next++
+	}
+	return next
 }
 
 // isWordRune reports the characters a punct break may sit before.
@@ -150,10 +116,10 @@ func isOpenBracket(r rune) bool {
 	return false
 }
 
-// urlSpans lists the cluster ranges holding a URL. A cut inside one is
-// never taken, because terminal click detection needs the whole string,
-// so the URL moves whole to the next line instead.
-func urlSpans(line string, clusters []cluster) []clusterSpan {
+// urlSpans lists the cluster ranges holding a URL. A cut inside one is never
+// taken, because terminal click detection needs the whole string, so the URL
+// moves whole to the next line instead.
+func urlSpans(text string, clusters []cluster) []clusterSpan {
 	var out []clusterSpan
 	for i := 0; i < len(clusters); {
 		if clusters[i].r == ' ' {
@@ -164,16 +130,12 @@ func urlSpans(line string, clusters []cluster) []clusterSpan {
 		for j < len(clusters) && clusters[j].r != ' ' {
 			j++
 		}
-		raw := line[clusters[i].at:byteAt(clusters, line, j)]
-		// isCellURL only matches a URL scheme, so a word without one is rejected
-		// before the strip allocates. Almost every word in a paragraph takes this
-		// path, and the strip was the allocation behind the GC pressure that made
-		// a long paragraph the costliest shape to stream.
+		raw := text[clusters[i].at:byteAt(clusters, text, j)]
 		if !strings.Contains(raw, "://") && !strings.HasPrefix(raw, "www.") {
 			i = j
 			continue
 		}
-		if isCellURL(stripANSI(raw)) {
+		if isCellURL(raw) {
 			out = append(out, clusterSpan{start: i, end: j})
 		}
 		i = j
@@ -301,89 +263,73 @@ func nextBoundary(clusters []cluster, from int) int {
 	return len(clusters)
 }
 
-// urlFits reports whether the part of a URL at or after start fits the
-// line's cell budget, which is what keeps a breakable URL from
-// spilling past the frame.
+// urlFits reports whether the part of a URL at or after start fits the line's
+// cell budget, which is what keeps a breakable URL from spilling past the
+// frame.
 func urlFits(u clusterSpan, start, limit int) bool {
 	from := max(u.start, start)
 	return u.end-from <= limit-(from-start)
 }
 
-// wrapOne folds a single styled line to width cells, hanging the
-// continuation lines at the leading indent the line itself carries.
-func wrapOne(line string, width int) []string {
+// wrapOne folds a single styled line to width cells, hanging the continuation
+// lines at the leading indent the line itself carries.
+func wrapOne(line styledLine, width int) []styledLine {
 	return wrapHang(line, width, -1)
 }
 
 // wrapOneHang folds a line whose continuation lines hang at an explicit
-// column. A list item's marker is a glyph rather than indentation, so the
-// wrap cannot read the column off the line: the caller knows it.
-func wrapOneHang(line string, width, hang int) []string {
+// column. A list item's marker is a glyph rather than indentation, so the wrap
+// cannot read the column off the line: the caller knows it.
+func wrapOneHang(line styledLine, width, hang int) []styledLine {
 	return wrapHang(line, width, hang)
 }
 
-// wrapHang folds one styled line to width cells. A negative hang derives
-// the indent from the line's own leading spaces, which is what a wrapped
-// paragraph needs; a list item passes its marker width instead.
-func wrapHang(line string, width, hang int) []string {
-	if width <= 0 || displayWidth(line) <= width {
-		return []string{line}
+// wrapHang folds one styled line to width cells. A negative hang derives the
+// indent from the line's own leading spaces, which is what a wrapped paragraph
+// needs; a list item passes its marker width instead.
+func wrapHang(line styledLine, width, hang int) []styledLine {
+	if width <= 0 || line.width() <= width {
+		return []styledLine{line}
 	}
-	clusters := clustersOf(line)
+	text := line.plain
+	clusters := clustersOfPlain(text)
 	if len(clusters) == 0 {
-		return []string{line}
+		return []styledLine{line}
 	}
-	urls := urlSpans(line, clusters)
+	urls := urlSpans(text, clusters)
 	indent := hang
 	if indent < 0 {
 		indent = indentCells(clusters)
 	}
-	var out []string
+	indentPrefix := plainStyledLine(strings.Repeat(" ", indent), styleRun{})
+	var out []styledLine
 	start := 0
-	carry := ""
-	// begin is the byte the next row starts reading at, which is the byte after the spaces
-	// the previous row dropped. It is not the next visible cluster: the escapes that open
-	// that cluster sit between the two, and cutting at the cluster would strip the color or
-	// the hyperlink off the run they open.
-	begin := 0
-	// The cuts below run left to right, so the state at each one is read by
-	// advancing a single cursor rather than rescanning the line from the start.
-	// Rescanning per cut is quadratic in the line length, which is what made one
-	// long paragraph, a block with no blank line for the checkpoint pass to split
-	// at, the most expensive shape to stream.
-	scan := newStyledScan(line)
+	first := true
 	for start < len(clusters) {
-		prefix := ""
 		limit := width
-		if len(out) > 0 {
+		if !first {
 			limit -= indent
-			prefix = strings.Repeat(" ", indent) + carry
 		}
 		if limit < 1 {
 			limit = 1
 		}
 		end, consumed := segmentEnd(clusters, urls, start, limit)
-		cut := byteAt(clusters, line, end)
-		head := line[begin:cut]
-		// A style or a hyperlink still open at the cut belongs to the text
-		// that moved to the next line. Closing it here keeps the color from
-		// bleeding past the line, and re-opening it there keeps the
-		// continuation in its own color. Leaving the opener with the previous
-		// line is what used to render every continuation line in the terminal
-		// default, and it is what made a wrapped link lose its target.
-		state := scan.at(cut)
-		head += state.closeStyle()
-		carry = state.reopenStyle()
-		out = append(out, prefix+head)
-		next, nextByte := skipSpaces(clusters, line, consumed)
+		begin := byteAt(clusters, text, start)
+		cut := byteAt(clusters, text, end)
+		head := line.slice(begin, cut)
+		if !first {
+			head = joinStyled(indentPrefix, head)
+		}
+		out = append(out, head)
+		first = false
+		next := skipSpaces(clusters, text, consumed)
 		if next <= start {
 			break
 		}
-		begin = nextByte
 		start = next
 	}
 	if len(out) == 0 {
-		return []string{line}
+		return []styledLine{line}
 	}
 	return out
 }

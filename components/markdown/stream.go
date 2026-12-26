@@ -64,6 +64,7 @@ func (r *Renderer) renderCurrent(width int) Output {
 		r.output.Lines[len(r.output.Lines)-1] != "" && tail.Lines[0] != "" && blankLineAt(text, tailStart) {
 		r.output.Lines = append(r.output.Lines, "")
 		r.output.Plain = append(r.output.Plain, "")
+		r.output.Spans = append(r.output.Spans, nil)
 		r.output.Static = append(r.output.Static, false)
 		r.output.Decor = append(r.output.Decor, 0)
 	}
@@ -132,11 +133,9 @@ func (r *Renderer) renderBlock(text string, width int, bound int) Output {
 		text = rewriteMermaidFences(text, r.mermaid)
 	}
 	doc, src := r.parse(text)
-	rendered := r.renderLines(doc, src, width, bound)
-	rendered = r.wrapLines(rendered, width)
-	rendered = r.applyLinks(rendered)
-	rendered.Plain = plainLines(rendered.Lines)
-	return rendered
+	br := r.renderLines(doc, src, width, bound)
+	br = r.wrapLines(br, width)
+	return r.project(br)
 }
 
 // frozenBytesSafe adds a tail-relative bound to its trimmed base. The

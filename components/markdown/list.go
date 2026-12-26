@@ -25,7 +25,7 @@ func (e *emitter) emitList(n *ast.List, depth int) {
 		}
 		bullet, task := e.listBullet(n, li, index)
 		index++
-		prefix := strings.Repeat("  ", depth) + bullet
+		prefix := joinStyled(plainStyledLine(strings.Repeat("  ", depth), styleRun{}), bullet)
 		e.emitListItem(li, prefix, depth, task)
 	}
 }
@@ -52,15 +52,16 @@ func (e *emitter) markBoundBefore(li ast.Node) {
 // indentation, so only this call site knows the column to hang on;
 // the wrap stage reads the line as it is and would otherwise start
 // the overflow at column zero, under the bullet.
-func (e *emitter) pushItem(prefix, body string) {
-	hang := visibleWidth(prefix)
+func (e *emitter) pushItem(prefix styledLine, body styledLine) {
+	hang := prefix.width()
 	from := len(e.lines)
-	for i, ln := range strings.Split(body, "\n") {
-		head := strings.Repeat(" ", hang)
+	hangPrefix := plainStyledLine(strings.Repeat(" ", hang), styleRun{})
+	for i, ln := range splitStyledLines(body) {
+		head := hangPrefix
 		if i == 0 {
 			head = prefix
 		}
-		e.lines = append(e.lines, wrapOneHang(head+ln, e.width, hang)...)
+		e.lines = append(e.lines, wrapOneHang(joinStyled(head, ln), e.width, hang)...)
 	}
 	e.addDecor(from, hang)
 }
@@ -68,14 +69,14 @@ func (e *emitter) pushItem(prefix, body string) {
 // listBullet builds the marker for one item: a task box, a bullet
 // glyph, or the running ordered index. The task flag tells the
 // item renderer to skip the inline checkbox node.
-func (e *emitter) listBullet(n *ast.List, li *ast.ListItem, index int) (string, bool) {
+func (e *emitter) listBullet(n *ast.List, li *ast.ListItem, index int) (styledLine, bool) {
 	if box := taskBox(li); box != "" {
-		return box, true
+		return plainStyledLine(box, styleRun{}), true
 	}
 	if n.IsOrdered() {
-		return e.resolved.listEnumeration.Styled(indexString(n, index)), false
+		return plainStyledLine(indexString(n, index), e.resolved.listEnumeration), false
 	}
-	return e.resolved.listBullet.Styled("• "), false
+	return plainStyledLine("• ", e.resolved.listBullet), false
 }
 
 // taskBox renders the checkbox prefix for a task item, or empty
@@ -120,35 +121,37 @@ func itoa(n int) string {
 // nested blocks indented under the item content, in the order the source
 // wrote them. A task item paints its box checked or dimmed-unchecked and
 // skips the inline node.
-func (e *emitter) emitListItem(li *ast.ListItem, prefix string, depth int, task bool) {
+func (e *emitter) emitListItem(li *ast.ListItem, prefix styledLine, depth int, task bool) {
 	if task {
-		if checked := taskChecked(li); checked {
-			prefix = strings.Repeat("  ", depth) + e.resolved.taskChecked.Styled(plainPrefix(prefix, depth))
-		} else {
-			prefix = strings.Repeat("  ", depth) + e.resolved.taskUnchecked.Styled(plainPrefix(prefix, depth))
+		style := e.resolved.taskUnchecked
+		if taskChecked(li) {
+			style = e.resolved.taskChecked
 		}
+		box := plainStyledLine(plainPrefix(prefix.plain, depth), style)
+		prefix = joinStyled(plainStyledLine(strings.Repeat("  ", depth), styleRun{}), box)
 	}
-	hang := visibleWidth(prefix)
+	hang := prefix.width()
 	// The text blocks and the nested blocks are walked together rather than gathered
 	// apart. A fenced block written between two paragraphs has to render where the
 	// source put it, and taking every paragraph first lifts the one written below the
 	// block up above it. A run of text flushes at each block, and the marker line is
 	// owed by whichever of the two comes first.
-	var run []string
+	var run []styledLine
 	marked := false
+	indentPrefix := plainStyledLine(strings.Repeat(" ", hang), styleRun{})
 	flushRun := func() {
 		if len(run) == 0 {
 			return
 		}
-		body := strings.Join(run, "\n")
+		body := joinWithNewline(run)
 		run = nil
 		if !marked {
 			marked = true
 			e.pushItem(prefix, body)
 			return
 		}
-		for _, ln := range strings.Split(body, "\n") {
-			e.lines = append(e.lines, wrapOneHang(strings.Repeat(" ", hang)+ln, e.width, hang)...)
+		for _, ln := range splitStyledLines(body) {
+			e.lines = append(e.lines, wrapOneHang(joinStyled(indentPrefix, ln), e.width, hang)...)
 		}
 	}
 	markOnly := func() {
@@ -175,22 +178,22 @@ func (e *emitter) emitListItem(li *ast.ListItem, prefix string, depth int, task 
 	markOnly()
 }
 
-// itemTextString renders one item text container, skipping a nested
-// checkbox node on task items.
-func (e *emitter) itemTextString(n ast.Node, task bool) string {
+// itemTextString renders one item text container into a structured line,
+// skipping a nested checkbox node on task items.
+func (e *emitter) itemTextString(n ast.Node, task bool) styledLine {
 	saved := e.gate
 	e.gate = gateState{active: true}
-	var sb strings.Builder
+	var b lineBuilder
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		if task {
 			if _, ok := child.(*extensionast.TaskCheckBox); ok {
 				continue
 			}
 		}
-		e.inline(child, &sb)
+		e.inline(child, &b)
 	}
 	e.gate = saved
-	return ExpandTabs(sb.String())
+	return b.line()
 }
 
 // taskChecked reports whether the item's checkbox is checked.
@@ -233,24 +236,24 @@ func (e *emitter) emitNested(n ast.Node, depth int) {
 	// A nested code block keeps the separator the top-level path gives it: its
 	// fence markers are hidden too, so without the blank the code reads as part
 	// of the item text above it.
-	if isCodeBlock(n) && len(e.lines) > 0 && e.lines[len(e.lines)-1] != "" {
-		e.lines = append(e.lines, "")
+	if isCodeBlock(n) && len(e.lines) > 0 && !e.lines[len(e.lines)-1].empty() {
+		e.lines = append(e.lines, styledLine{})
 	}
 	before := len(e.lines)
-	var pad string
+	var pad styledLine
 	switch n.(type) {
 	case *ast.List, *ast.CodeBlock, *ast.FencedCodeBlock:
 	default:
-		pad = strings.Repeat("  ", depth)
+		pad = plainStyledLine(strings.Repeat("  ", depth), styleRun{})
 	}
-	e.withWidth(visibleWidth(pad), func() { e.emitBlock(n, depth) })
-	if pad == "" {
+	e.withWidth(pad.width(), func() { e.emitBlock(n, depth) })
+	if pad.empty() {
 		return
 	}
 	for i := before; i < len(e.lines); i++ {
-		if e.lines[i] == "" {
+		if e.lines[i].empty() {
 			continue
 		}
-		e.lines[i] = pad + e.lines[i]
+		e.lines[i] = joinStyled(pad, e.lines[i])
 	}
 }

@@ -64,6 +64,66 @@ func (r styleRun) empty() bool { return r.st.IsDefault() }
 // ranch returns the underlying ranch.Style.
 func (r styleRun) ranch() ranch.Style { return r.st }
 
+// textStyle converts the run to the ranch TextStyle spans paint with.
+func (r styleRun) textStyle() ranch.TextStyle {
+	ts := ranch.TextStyle{
+		Color:      r.st.Fg,
+		Background: r.st.Bg,
+		Bold:       r.st.Attrs&style.Bold != 0,
+		Dim:        r.st.Attrs&style.Dim != 0,
+		Italic:     r.st.Attrs&style.Italic != 0,
+		Underline:  r.st.Attrs&style.Underline != 0,
+		Blink:      r.st.Attrs&style.Blink != 0,
+		Reverse:    r.st.Attrs&style.Reverse != 0,
+		Strike:     r.st.Attrs&style.Strike != 0,
+		Hidden:     r.st.Attrs&style.Hidden != 0,
+		Overline:   r.st.Attrs&style.Overline != 0,
+		Link:       r.st.Link,
+	}
+	return ts
+}
+
+// styleRunFromTextStyle converts a ranch TextStyle back into a run style.
+func styleRunFromTextStyle(ts ranch.TextStyle) styleRun {
+	var attrs style.Attrs
+	for _, entry := range [...]struct {
+		on   bool
+		attr style.Attrs
+	}{
+		{ts.Bold, style.Bold},
+		{ts.Dim, style.Dim},
+		{ts.Italic, style.Italic},
+		{ts.Underline, style.Underline},
+		{ts.Blink, style.Blink},
+		{ts.Reverse, style.Reverse},
+		{ts.Strike, style.Strike},
+		{ts.Hidden, style.Hidden},
+		{ts.Overline, style.Overline},
+	} {
+		if entry.on {
+			attrs |= entry.attr
+		}
+	}
+	return styleRun{st: ranch.Style{Fg: ts.Color, Bg: ts.Background, Attrs: attrs, Link: ts.Link}}
+}
+
+// mergeStyles layers over on base: over's foreground, background, and link win
+// when set, and attributes accumulate.
+func mergeStyles(base, over styleRun) styleRun {
+	out := base
+	if over.st.Fg != ranch.ColorDefault {
+		out.st.Fg = over.st.Fg
+	}
+	if over.st.Bg != ranch.ColorDefault {
+		out.st.Bg = over.st.Bg
+	}
+	out.st.Attrs |= over.st.Attrs
+	if over.st.Link != "" {
+		out.st.Link = over.st.Link
+	}
+	return out
+}
+
 // resolvedStyles caches the styles one render needs.
 type resolvedStyles struct {
 	text, code, codeBlock     styleRun
