@@ -32,8 +32,50 @@ func TestToastProviderShowsAndHides(t *testing.T) {
 		t.Fatalf("screen = %q, want the toast text over the child", screen)
 	}
 	time.Sleep(150 * time.Millisecond)
-	if _, ok := provider.Wrap(child).(*Tick); ok {
-		t.Fatal("Wrap returned a frame clock after the last toast expired")
+	if _, ok := provider.Wrap(child).(toastLayer); ok {
+		t.Fatal("Wrap kept the toast layer after the last toast expired")
+	}
+}
+
+func TestToastShowsOverAFullHeightPage(t *testing.T) {
+	provider := NewToastProvider(ToastBottomRight, time.Second)
+	provider.Show(Toast{Message: "Saved"})
+	screen := renderElement(t, provider.Wrap(ranch.Box{
+		Style:    ranch.BoxStyle{Width: 40, Height: 8},
+		Children: []ranch.Element{ranch.Text{Child: "page"}},
+	}))
+	if !strings.Contains(screen, "Saved") {
+		t.Fatalf("screen = %q, want the toast over a full-height page", screen)
+	}
+}
+
+type toastPageApp struct {
+	provider *ToastProvider
+}
+
+func (a toastPageApp) Render() ranch.Element {
+	return a.provider.Wrap(ranch.Box{
+		Style:    ranch.BoxStyle{Width: 40, Height: 8},
+		Children: []ranch.Element{ranch.Text{Child: "page"}},
+	})
+}
+
+func TestToastWakesOverAFullHeightPage(t *testing.T) {
+	provider := NewToastProvider(ToastBottomRight, time.Second)
+	h := rentest.Render(t, toastPageApp{provider: provider}, rentest.Size{Width: 40, Height: 8})
+	defer h.Close()
+	if !h.WaitText("page") {
+		t.Fatalf("screen = %q, want the page", h.Text())
+	}
+	provider.Show(Toast{Message: "Saved"})
+	if !h.WaitText("Saved") {
+		t.Fatalf("screen = %q, want the toast", h.Text())
+	}
+	time.Sleep(100 * time.Millisecond)
+	before := h.Frames()
+	time.Sleep(200 * time.Millisecond)
+	if after := h.Frames(); after != before {
+		t.Fatalf("frames grew from %d to %d, want the toast layer idle until expiry", before, after)
 	}
 }
 

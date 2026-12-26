@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/bluespada/ranch"
+	"github.com/bluespada/ranch/pkg/element"
 )
 
 // ToastPosition places the toast stack in the provider's child.
@@ -90,26 +91,53 @@ func (p *ToastProvider) Show(toast Toast) {
 	})
 }
 
-// Wrap paints the live toasts over child and keeps the frame clock running
-// until the last one hides. It returns child alone when no toast is live.
+// Wrap paints the live toasts over child and asks the engine to wake once when
+// the earliest toast expires. It returns child alone when no toast is live.
 func (p *ToastProvider) Wrap(child ranch.Element) ranch.Element {
 	now := time.Now()
 	live := liveToasts(p.toasts.Use(), now)
 	if len(live) == 0 {
 		return child
 	}
-	// width and height are captured here because the frame clock builds outside
-	// the render session where TerminalSize is zero.
+	// width and height are captured here because the overlay is measured during
+	// paint, where TerminalSize is zero.
 	width := ranch.TerminalSize().Width
 	height := child.Measure(ranch.Constraints{MaxWidth: width}).Height
-	until := live[len(live)-1].expires.Sub(now)
-	return &Tick{
-		Start:   now,
-		UntilMs: int(until/time.Millisecond) + 1,
-		Build: func(int) ranch.Element {
-			return p.overlay(child, liveToasts(live, time.Now()), width, height)
-		},
+	expiry := live[0].expires
+	for _, toast := range live[1:] {
+		if toast.expires.Before(expiry) {
+			expiry = toast.expires
+		}
 	}
+	return toastLayer{
+		overlay: p.overlay(child, live, width, height),
+		expiry:  expiry,
+	}
+}
+
+// toastLayer paints the overlay and schedules one frame at the earliest expiry,
+// so the frame clock stays idle while the toasts simply sit on screen.
+type toastLayer struct {
+	overlay ranch.Element
+	expiry  time.Time
+}
+
+// Measure implements ranch.Element.
+func (l toastLayer) Measure(c ranch.Constraints) ranch.Size {
+	if l.overlay == nil {
+		return ranch.Size{}
+	}
+	return l.overlay.Measure(c)
+}
+
+// Paint implements ranch.Element and schedules the expiry wake.
+func (l toastLayer) Paint(p *ranch.Painter) {
+	if l.overlay == nil {
+		return
+	}
+	size := p.Size()
+	p.Child(l.overlay, ranch.Rect{Width: size.Width, Height: size.Height})
+	element.RequestFrameAt(p, l.expiry)
 }
 
 // liveToasts returns the toasts that have not expired at now.
