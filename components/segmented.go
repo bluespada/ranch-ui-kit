@@ -36,12 +36,13 @@ func (s SegmentedControl) OnKey(key ranch.Key) bool {
 	if !keyPress(key) || !controlActive(s.Focus, s.ID) {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeyLeft:
+	if key.Code == ranch.KeyLeft {
 		return s.move(-1)
-	case ranch.KeyRight:
+	}
+	if key.Code == ranch.KeyRight {
 		return s.move(1)
-	case ranch.KeyEnter, ranch.KeySpace:
+	}
+	if key.Code == ranch.KeyEnter || key.Code == ranch.KeySpace {
 		focusControl(s.Focus, s.ID)
 		return true
 	}
@@ -79,7 +80,8 @@ func (s SegmentedControl) tree() ranch.Element {
 		if i == s.Selected {
 			box.Background = style.Bar
 			text = ranch.TextStyle{Color: style.Background, Background: style.Bar, Bold: true}
-		} else if focused {
+		}
+		if focused && i != s.Selected {
 			text.Color = style.Foreground
 		}
 		segment := ranch.Box{

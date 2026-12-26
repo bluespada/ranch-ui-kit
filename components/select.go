@@ -58,24 +58,23 @@ func (s Select) OnKey(key ranch.Key) bool {
 		return false
 	}
 	if !s.Open {
-		switch key.Code {
-		case ranch.KeyDown, ranch.KeyRight, ranch.KeyEnter, ranch.KeySpace:
+		if key.Code == ranch.KeyDown || key.Code == ranch.KeyRight || key.Code == ranch.KeyEnter || key.Code == ranch.KeySpace {
 			s.setOpen(true)
 			return true
 		}
 		return false
 	}
-	switch key.Code {
-	case ranch.KeyUp:
+	if key.Code == ranch.KeyUp {
 		return s.move(-1)
-	case ranch.KeyDown:
-		return s.move(1)
-	case ranch.KeyEnter, ranch.KeySpace, ranch.KeyEsc, ranch.KeyLeft:
-		s.setOpen(false)
-	default:
-		return false
 	}
-	return true
+	if key.Code == ranch.KeyDown {
+		return s.move(1)
+	}
+	if key.Code == ranch.KeyEnter || key.Code == ranch.KeySpace || key.Code == ranch.KeyEsc || key.Code == ranch.KeyLeft {
+		s.setOpen(false)
+		return true
+	}
+	return false
 }
 
 // setOpen requests open and focuses the select.

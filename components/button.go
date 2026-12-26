@@ -39,8 +39,7 @@ func (b Button) OnKey(key ranch.Key) bool {
 	if b.Disabled || !keyPress(key) || !controlActive(b.Focus, b.ID) {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeyEnter, ranch.KeySpace:
+	if key.Code == ranch.KeyEnter || key.Code == ranch.KeySpace {
 		b.press()
 		return true
 	}
@@ -67,27 +66,7 @@ func (b Button) tree() ranch.Element {
 		accent = style.Bar
 	}
 	focused := !b.Disabled && controlFocused(b.Focus, b.ID)
-	box := ranch.BoxStyle{
-		Flex:    ranch.StyleFlexRow,
-		Padding: ranch.Padding{Left: 2, Right: 2},
-		Border:  ranch.BorderOutline{Variant: ranch.BorderVariantRounded},
-	}
-	text := ranch.TextStyle{Color: style.Foreground, Bold: focused}
-	switch {
-	case b.Disabled:
-		box.Color = style.Muted
-		text = ranch.TextStyle{Color: style.Muted}
-	case b.Primary:
-		box.Color = accent
-		text = ranch.TextStyle{Color: accent, Bold: true}
-	default:
-		box.Color = style.Muted
-		if focused {
-			box.Color = accent
-			text.Color = accent
-			text.Bold = true
-		}
-	}
+	box, text := buttonColors(b.Disabled, b.Primary, focused, style, accent)
 	row := ranch.Box{
 		Style:    box,
 		Children: []ranch.Element{ranch.Text{Style: text, Child: b.Label}},
@@ -96,4 +75,29 @@ func (b Button) tree() ranch.Element {
 		row.OnClick = b.press
 	}
 	return row
+}
+
+// buttonColors returns the chip and label styles for the button state.
+func buttonColors(disabled, primary, focused bool, style TextStyle, accent ranch.Color) (ranch.BoxStyle, ranch.TextStyle) {
+	box := ranch.BoxStyle{
+		Flex:    ranch.StyleFlexRow,
+		Padding: ranch.Padding{Left: 2, Right: 2},
+		Border:  ranch.BorderOutline{Variant: ranch.BorderVariantRounded},
+	}
+	text := ranch.TextStyle{Color: style.Foreground, Bold: focused}
+	if disabled {
+		box.Color = style.Muted
+		return box, ranch.TextStyle{Color: style.Muted}
+	}
+	if primary {
+		box.Color = accent
+		return box, ranch.TextStyle{Color: accent, Bold: true}
+	}
+	box.Color = style.Muted
+	if focused {
+		box.Color = accent
+		text.Color = accent
+		text.Bold = true
+	}
+	return box, text
 }

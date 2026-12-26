@@ -64,10 +64,10 @@ func (t Tabs) OnKey(key ranch.Key) bool {
 	if !keyPress(key) || !controlActive(t.Focus, t.ID) {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeyLeft:
+	if key.Code == ranch.KeyLeft {
 		return t.move(-1)
-	case ranch.KeyRight:
+	}
+	if key.Code == ranch.KeyRight {
 		return t.move(1)
 	}
 	return false
@@ -129,11 +129,11 @@ func (t Tabs) tabButton(tab Tab, active bool, style TextStyle) ranch.Box {
 			Padding: ranch.Padding{Left: 1, Right: 1},
 		}
 		text := ranch.TextStyle{Color: style.Foreground}
-		switch {
-		case active && !tab.Disabled:
+		if active && !tab.Disabled {
 			box.Background = style.Bar
 			text = ranch.TextStyle{Color: style.Background, Background: style.Bar, Bold: true}
-		case tab.Disabled:
+		}
+		if tab.Disabled {
 			text.Color = style.Muted
 		}
 		return ranch.Box{

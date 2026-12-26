@@ -49,10 +49,10 @@ func (g RadioGroup) OnKey(key ranch.Key) bool {
 	if !keyPress(key) || !controlActive(g.Focus, g.ID) {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeyUp, ranch.KeyLeft:
+	if key.Code == ranch.KeyUp || key.Code == ranch.KeyLeft {
 		return g.move(-1)
-	case ranch.KeyDown, ranch.KeyRight:
+	}
+	if key.Code == ranch.KeyDown || key.Code == ranch.KeyRight {
 		return g.move(1)
 	}
 	return false

@@ -61,18 +61,22 @@ func (s Slider) OnKey(key ranch.Key) bool {
 	if step <= 0 {
 		step = sliderStep
 	}
-	switch key.Code {
-	case ranch.KeyLeft, ranch.KeyDown:
+	if key.Code == ranch.KeyLeft || key.Code == ranch.KeyDown {
 		return s.setValue(s.Value - step)
-	case ranch.KeyRight, ranch.KeyUp:
+	}
+	if key.Code == ranch.KeyRight || key.Code == ranch.KeyUp {
 		return s.setValue(s.Value + step)
-	case ranch.KeyPgDown:
+	}
+	if key.Code == ranch.KeyPgDown {
 		return s.setValue(s.Value - 0.1)
-	case ranch.KeyPgUp:
+	}
+	if key.Code == ranch.KeyPgUp {
 		return s.setValue(s.Value + 0.1)
-	case ranch.KeyHome:
+	}
+	if key.Code == ranch.KeyHome {
 		return s.setValue(0)
-	case ranch.KeyEnd:
+	}
+	if key.Code == ranch.KeyEnd {
 		return s.setValue(1)
 	}
 	return false
@@ -109,10 +113,10 @@ func (s Slider) tree() ranch.Element {
 	for i := 0; i < width; i++ {
 		glyph, color := "─", style.Muted
 		bold := false
-		switch {
-		case i == knob:
+		if i == knob {
 			glyph, color, bold = "●", style.Bar, focused
-		case i < knob:
+		}
+		if i < knob {
 			glyph, color = "━", style.Bar
 		}
 		if s.Disabled {

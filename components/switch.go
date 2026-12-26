@@ -38,8 +38,7 @@ func (s Switch) OnKey(key ranch.Key) bool {
 	if s.Disabled || !keyPress(key) || !controlActive(s.Focus, s.ID) {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeySpace, ranch.KeyEnter:
+	if key.Code == ranch.KeySpace || key.Code == ranch.KeyEnter {
 		s.toggle()
 		return true
 	}

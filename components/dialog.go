@@ -48,27 +48,29 @@ func (d Dialog) OnKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeyLeft, ranch.KeyUp:
+	if key.Code == ranch.KeyLeft || key.Code == ranch.KeyUp {
 		if key.Mods != 0 {
 			return false
 		}
 		d.move(-1)
 		return true
-	case ranch.KeyRight, ranch.KeyDown:
+	}
+	if key.Code == ranch.KeyRight || key.Code == ranch.KeyDown {
 		if key.Mods != 0 {
 			return false
 		}
 		d.move(1)
 		return true
-	case ranch.KeyTab:
+	}
+	if key.Code == ranch.KeyTab {
 		if key.Mods.Contains(ranch.ModShift) {
 			d.move(-1)
 		} else {
 			d.move(1)
 		}
 		return true
-	case ranch.KeyEnter, ranch.KeySpace:
+	}
+	if key.Code == ranch.KeyEnter || key.Code == ranch.KeySpace {
 		if key.Mods != 0 || len(d.Actions) == 0 {
 			return false
 		}
@@ -76,7 +78,8 @@ func (d Dialog) OnKey(key ranch.Key) bool {
 			d.OnSelect(d.Selected)
 		}
 		return true
-	case ranch.KeyEsc:
+	}
+	if key.Code == ranch.KeyEsc {
 		if key.Mods != 0 && key.Mods != ranch.ModAlt {
 			return false
 		}

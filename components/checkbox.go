@@ -44,8 +44,7 @@ func (c Checkbox) OnKey(key ranch.Key) bool {
 	if c.Disabled || !keyPress(key) || !controlActive(c.Focus, c.ID) {
 		return false
 	}
-	switch key.Code {
-	case ranch.KeySpace, ranch.KeyEnter:
+	if key.Code == ranch.KeySpace || key.Code == ranch.KeyEnter {
 		c.toggle()
 		return true
 	}

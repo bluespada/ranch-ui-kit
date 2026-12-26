@@ -54,15 +54,15 @@ func (d Diff) tree() ranch.Element {
 
 // lineStyle returns the text style for one diff line.
 func (d Diff) lineStyle(line string) ranch.TextStyle {
-	switch {
-	case strings.HasPrefix(line, "@@"), strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"),
-		strings.HasPrefix(line, "diff "), strings.HasPrefix(line, "index "):
+	if strings.HasPrefix(line, "@@") || strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") ||
+		strings.HasPrefix(line, "diff ") || strings.HasPrefix(line, "index ") {
 		return ranch.TextStyle{Color: d.Style.HunkHeader, Bold: true}
-	case strings.HasPrefix(line, "+"):
-		return ranch.TextStyle{Color: d.Style.Added, Background: d.Style.AddedBg}
-	case strings.HasPrefix(line, "-"):
-		return ranch.TextStyle{Color: d.Style.Removed, Background: d.Style.RemovedBg}
-	default:
-		return ranch.TextStyle{Color: d.Style.Context, Background: d.Style.ContextBg}
 	}
+	if strings.HasPrefix(line, "+") {
+		return ranch.TextStyle{Color: d.Style.Added, Background: d.Style.AddedBg}
+	}
+	if strings.HasPrefix(line, "-") {
+		return ranch.TextStyle{Color: d.Style.Removed, Background: d.Style.RemovedBg}
+	}
+	return ranch.TextStyle{Color: d.Style.Context, Background: d.Style.ContextBg}
 }

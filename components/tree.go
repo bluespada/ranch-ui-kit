@@ -72,14 +72,15 @@ func (t Tree) OnKey(key ranch.Key) bool {
 	}
 	rows := t.visibleRows()
 	index := t.selectedIndex(rows)
-	switch key.Code {
-	case ranch.KeyDown:
+	if key.Code == ranch.KeyDown {
 		t.selectRow(rows, nextEnabled(rows, index, 1))
 		return true
-	case ranch.KeyUp:
+	}
+	if key.Code == ranch.KeyUp {
 		t.selectRow(rows, nextEnabled(rows, index, -1))
 		return true
-	case ranch.KeyRight:
+	}
+	if key.Code == ranch.KeyRight {
 		if index < 0 {
 			return false
 		}
@@ -98,7 +99,8 @@ func (t Tree) OnKey(key ranch.Key) bool {
 			}
 		}
 		return true
-	case ranch.KeyLeft:
+	}
+	if key.Code == ranch.KeyLeft {
 		if index < 0 {
 			return false
 		}
@@ -116,7 +118,8 @@ func (t Tree) OnKey(key ranch.Key) bool {
 			}
 		}
 		return true
-	case ranch.KeyEnter, ranch.KeySpace:
+	}
+	if key.Code == ranch.KeyEnter || key.Code == ranch.KeySpace {
 		if index < 0 || !rows[index].hasChildren {
 			return false
 		}

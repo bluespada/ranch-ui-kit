@@ -80,15 +80,16 @@ func (c Candlestick) tree() ranch.Element {
 			color := style.Muted
 			bodyLow := min(rowFor(candle.Open), rowFor(candle.Close))
 			bodyHigh := max(rowFor(candle.Open), rowFor(candle.Close))
-			switch {
-			case fromBottom >= bodyLow && fromBottom <= bodyHigh:
+			inBody := fromBottom >= bodyLow && fromBottom <= bodyHigh
+			if inBody {
 				color = up
 				glyph = "█"
 				if candle.Close < candle.Open {
 					color = down
 					glyph = "▓"
 				}
-			case fromBottom >= rowFor(candle.Low) && fromBottom <= rowFor(candle.High):
+			}
+			if !inBody && fromBottom >= rowFor(candle.Low) && fromBottom <= rowFor(candle.High) {
 				color = up
 				if candle.Close < candle.Open {
 					color = down

@@ -92,14 +92,15 @@ func isAmbiguous(r rune) bool {
 	for low <= high {
 		mid := (low + high) / 2
 		rng := ambiguousRanges[mid]
-		switch {
-		case r < rng[0]:
+		if r < rng[0] {
 			high = mid - 1
-		case r > rng[1]:
-			low = mid + 1
-		default:
-			return true
+			continue
 		}
+		if r > rng[1] {
+			low = mid + 1
+			continue
+		}
+		return true
 	}
 	return false
 }

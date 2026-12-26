@@ -55,13 +55,17 @@ func (f Field) tree() ranch.Element {
 	if f.Child != nil {
 		children = append(children, f.Child)
 	}
-	switch {
-	case f.Error != "":
+	if f.Error != "" {
 		children = append(children, ranch.Text{
 			Style: ranch.TextStyle{Color: style.GlitchA},
 			Child: "! " + f.Error,
 		})
-	case f.Description != "":
+		return ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
+			Children: children,
+		}
+	}
+	if f.Description != "" {
 		children = append(children, ranch.Text{
 			Style: ranch.TextStyle{Color: style.Muted},
 			Child: f.Description,

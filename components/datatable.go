@@ -125,26 +125,28 @@ func (d DataTable[T]) OnKey(key ranch.Key) bool {
 	}
 	size := d.pageSize()
 	pages := d.pageCount(len(rows), size)
-	switch key.Code {
-	case ranch.KeyLeft:
+	if key.Code == ranch.KeyLeft {
 		page := min(max(d.Page-1, 0), pages-1)
 		if page != d.Page && d.OnPage != nil {
 			d.OnPage(page)
 		}
 		return true
-	case ranch.KeyRight:
+	}
+	if key.Code == ranch.KeyRight {
 		page := min(max(d.Page+1, 0), pages-1)
 		if page != d.Page && d.OnPage != nil {
 			d.OnPage(page)
 		}
 		return true
-	case ranch.KeyUp:
+	}
+	if key.Code == ranch.KeyUp {
 		next := min(max(d.Selected-1, 0), len(rows)-1)
 		if next != d.Selected && d.OnSelect != nil {
 			d.OnSelect(next)
 		}
 		return true
-	case ranch.KeyDown:
+	}
+	if key.Code == ranch.KeyDown {
 		next := min(max(d.Selected+1, 0), len(rows)-1)
 		if next != d.Selected && d.OnSelect != nil {
 			d.OnSelect(next)
@@ -407,10 +409,10 @@ func (d DataTable[T]) columnWidths(visible []T, cells [][]ranch.Element, width i
 
 // tableJustify maps a table alignment to a row justify value.
 func tableJustify(align ranch.TableAlign) ranch.Justify {
-	switch align {
-	case ranch.TableAlignRight:
+	if align == ranch.TableAlignRight {
 		return ranch.JustifyEnd
-	case ranch.TableAlignCenter:
+	}
+	if align == ranch.TableAlignCenter {
 		return ranch.JustifyCenter
 	}
 	return ranch.JustifyStart
