@@ -128,11 +128,35 @@ func (e *emitter) emitMermaid(body []string) {
 		return
 	}
 	from := len(e.lines)
-	for _, ln := range art.Styled {
-		e.lines = append(e.lines, styledLineFromANSI(ln))
+	for _, ln := range art.Lines {
+		e.lines = append(e.lines, styledLineFromMermaid(ln))
 	}
 	e.markFixed(from)
 	e.recordBlock(mermaidInfo, body, from)
+}
+
+// styledLineFromMermaid turns one structured diagram line into the styled
+// line the emitter stores.
+func styledLineFromMermaid(runs []mermaid.Run) styledLine {
+	if len(runs) == 0 {
+		return styledLine{}
+	}
+	spans := make([]lineSpan, 0, len(runs))
+	var plain strings.Builder
+	for _, run := range runs {
+		if run.Text == "" {
+			continue
+		}
+		spans = append(spans, lineSpan{text: run.Text, style: styleRun{st: run.Style}})
+		plain.WriteString(run.Text)
+	}
+	if len(spans) == 0 {
+		return styledLine{}
+	}
+	if len(spans) == 1 {
+		return styledLine{spans: spans, plain: spans[0].text}
+	}
+	return styledLine{spans: spans, plain: plain.String()}
 }
 
 // firstWord returns the first whitespace-delimited word of an info

@@ -97,8 +97,8 @@ func renderGrouped(g *graph, styles Styles, limit int) (Art, oversize) {
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	styled, plain := c.toLines(styles)
-	return Art{Styled: styled, Plain: plain}, sizeOK
+	lines, plain := c.toLines(styles)
+	return Art{Lines: lines, Plain: plain}, sizeOK
 }
 
 // buildScope lays out one scope: its direct nodes first, then its kept
@@ -186,6 +186,6 @@ func renderClass(g *graph, infos []classInfo, styles Styles, limit int) (Art, ov
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	styled, plain := c.toLines(styles)
-	return Art{Styled: styled, Plain: plain}, sizeOK
+	lines, plain := c.toLines(styles)
+	return Art{Lines: lines, Plain: plain}, sizeOK
 }

@@ -26,21 +26,30 @@ type Styles struct {
 	Title     ranch.Style
 }
 
-// Styled wraps text in st's SGR sequence and a reset after it. A default style
-// returns text unchanged.
-func Styled(st ranch.Style, text string) string {
-	sgr := st.SGR()
-	if sgr == "" {
-		return text
-	}
-	return sgr + text + "\x1b[m"
+// Run is one stretch of text drawn in one style.
+type Run struct {
+	Text  string
+	Style ranch.Style
 }
 
-// Art is one rendered diagram: the styled lines for the screen and the
-// same lines without escape sequences, which selection and tests read.
+// Art is one rendered diagram: the styled runs for the screen and the
+// same lines without styling, which selection and tests read.
 type Art struct {
-	Styled []string
-	Plain  []string
+	Lines [][]Run
+	Plain []string
+}
+
+// appendRun adds text in st to a line, merging with the previous run when the
+// style matches so a line holds one run per style change.
+func appendRun(runs []Run, st ranch.Style, text string) []Run {
+	if text == "" {
+		return runs
+	}
+	if n := len(runs); n > 0 && runs[n-1].Style == st {
+		runs[n-1].Text += text
+		return runs
+	}
+	return append(runs, Run{Text: text, Style: st})
 }
 
 // Layout caps, all measured in display cells except the counts.

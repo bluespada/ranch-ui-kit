@@ -177,3 +177,33 @@ func TestRenderInlineMathSpan(t *testing.T) {
 		t.Fatalf("plain = %q, want the math rendered", got)
 	}
 }
+
+func TestRenderMermaidFenceCarriesDiagramStyles(t *testing.T) {
+	border := ranch.ColorHex("FF0000")
+	node := ranch.ColorHex("00FF00")
+	r, err := New(StyleBagFromPalette(Palette{Rule: border, Text: node}), MermaidFinal, false)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	out := r.RenderOutput("```mermaid\nflowchart LR\n    A[Input] --> B[Parse]\n```\n", 80)
+	var sawBorder, sawNode bool
+	for _, line := range out.Spans {
+		for _, span := range line {
+			if strings.Contains(span.Text, "\x1b") {
+				t.Fatalf("span text %q carries an escape sequence", span.Text)
+			}
+			if span.Style.Color == border && strings.ContainsAny(span.Text, "┌┐└┘─│╭╮╰╯") {
+				sawBorder = true
+			}
+			if span.Style.Color == node && strings.Contains(span.Text, "Input") {
+				sawNode = true
+			}
+		}
+	}
+	if !sawBorder {
+		t.Fatalf("plain = %q, want a border-styled diagram span", out.Plain)
+	}
+	if !sawNode {
+		t.Fatalf("plain = %q, want a node-text-styled diagram span", out.Plain)
+	}
+}

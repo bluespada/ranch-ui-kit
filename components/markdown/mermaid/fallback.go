@@ -37,32 +37,38 @@ func fallback(src string, styles Styles, maxWidth int, tooWide bool) Art {
 	titleStyle := styles.Title
 	textStyle := styles.NodeText
 
-	styled := make([]string, 0, len(body)+3)
+	lines := make([][]Run, 0, len(body)+3)
 	plain := make([]string, 0, len(body)+3)
 
 	tail := strings.Repeat("─", max(inner-labelWidth(title), 0))
-	styled = append(styled, Styled(border, "╭")+Styled(titleStyle, title)+Styled(border, tail+"╮"))
+	top := appendRun(nil, border, "╭")
+	top = appendRun(top, titleStyle, title)
+	top = appendRun(top, border, tail+"╮")
+	lines = append(lines, top)
 	plain = append(plain, "╭"+title+tail+"╮")
 
 	for _, line := range body {
 		pad := strings.Repeat(" ", max(contentW-labelWidth(line), 0))
-		styled = append(styled, Styled(border, "│ ")+Styled(textStyle, line)+Styled(border, pad+" │"))
+		row := appendRun(nil, border, "│ ")
+		row = appendRun(row, textStyle, line)
+		row = appendRun(row, border, pad+" │")
+		lines = append(lines, row)
 		plain = append(plain, "│ "+line+pad+" │")
 	}
 
 	bottom := "╰" + strings.Repeat("─", inner) + "╯"
-	styled = append(styled, Styled(border, bottom))
+	lines = append(lines, appendRun(nil, border, bottom))
 	plain = append(plain, bottom)
 
 	if tooWide {
 		hint := border
 		hint.Attrs |= style.Italic
 		for _, chunk := range wrapWords(tooWideHint, maxWidth) {
-			styled = append(styled, Styled(hint, chunk))
+			lines = append(lines, appendRun(nil, hint, chunk))
 			plain = append(plain, chunk)
 		}
 	}
-	return Art{Styled: styled, Plain: plain}
+	return Art{Lines: lines, Plain: plain}
 }
 
 // chunkLine hard-splits one line to a limit, or returns it unchanged

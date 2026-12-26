@@ -49,8 +49,8 @@ func layoutFlowchart(g *graph, styles Styles, limit int) (Art, oversize) {
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	styled, plain := c.toLines(styles)
-	return Art{Styled: styled, Plain: plain}, sizeOK
+	lines, plain := c.toLines(styles)
+	return Art{Lines: lines, Plain: plain}, sizeOK
 }
 
 // layoutCanvas ranks, orders, places, and draws every node and edge,

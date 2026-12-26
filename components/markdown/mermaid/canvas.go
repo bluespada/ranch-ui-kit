@@ -229,15 +229,15 @@ func reverseRunes(rs []rune) {
 	}
 }
 
-// toLines renders the canvas into styled lines plus the same lines
-// without escapes. Trailing blanks drop, and a continuation cell is
-// never emitted, so a wide glyph counts once.
-func (c *canvas) toLines(styles Styles) ([]string, []string) {
+// toLines renders the canvas into styled runs per line plus the same lines
+// without styling. Trailing blanks drop, and a continuation cell is never
+// emitted, so a wide glyph counts once.
+func (c *canvas) toLines(styles Styles) ([][]Run, []string) {
 	set := newStyleSet(styles)
-	styled := make([]string, 0, c.h)
+	lines := make([][]Run, 0, c.h)
 	plain := make([]string, 0, c.h)
 	for y := 0; y < c.h; y++ {
-		last := c.w
+		last := 0
 		for x := c.w - 1; x >= 0; x-- {
 			r := c.ch[c.idx(x, y)]
 			if r != ' ' && r != cont {
@@ -245,7 +245,8 @@ func (c *canvas) toLines(styles Styles) ([]string, []string) {
 				break
 			}
 		}
-		var row, run, text strings.Builder
+		var runs []Run
+		var run, text strings.Builder
 		runCls := clsEmpty
 		for x := 0; x < last; x++ {
 			i := c.idx(x, y)
@@ -255,19 +256,19 @@ func (c *canvas) toLines(styles Styles) ([]string, []string) {
 			}
 			text.WriteRune(r)
 			if c.cellCls[i] != runCls && run.Len() > 0 {
-				row.WriteString(Styled(set.style(runCls), run.String()))
+				runs = append(runs, Run{Text: run.String(), Style: set.style(runCls)})
 				run.Reset()
 			}
 			runCls = c.cellCls[i]
 			run.WriteRune(r)
 		}
 		if run.Len() > 0 {
-			row.WriteString(Styled(set.style(runCls), run.String()))
+			runs = append(runs, Run{Text: run.String(), Style: set.style(runCls)})
 		}
-		styled = append(styled, row.String())
+		lines = append(lines, runs)
 		plain = append(plain, strings.TrimRight(text.String(), " "))
 	}
-	return styled, plain
+	return lines, plain
 }
 
 // styleSet resolves one ansi style per cell class.
