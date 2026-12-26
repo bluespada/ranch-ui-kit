@@ -86,7 +86,7 @@ type App struct {
 	// start time.
 	run    *ranch.Store[int]
 	scroll *ranch.Store[int]
-	start  time.Time
+	start  *ranch.Store[time.Time]
 	names  []string
 	doc    components.Markdown
 	inline bool
@@ -101,14 +101,14 @@ func NewApp() *App {
 		theme:  ranch.NewStore(0),
 		run:    ranch.NewStore(0),
 		scroll: ranch.NewStore(0),
-		start:  time.Now(),
+		start:  ranch.NewStore(time.Now()),
 	}
 	app.doc.Content = document
 	return app
 }
 
 // OnMount starts the stream when the application mounts.
-func (app *App) OnMount() { app.start = time.Now() }
+func (app *App) OnMount() { app.start.Set(time.Now()) }
 
 // OnKey implements ranch.KeyHandler.
 func (app *App) OnKey(key ranch.Key) bool {
@@ -124,7 +124,7 @@ func (app *App) OnKey(key ranch.Key) bool {
 		app.theme.Update(func(index *int) { *index = (*index + 1) % len(app.names) })
 		uikit.SetTheme(app.names[app.theme.Get()])
 	case 'r':
-		app.start = time.Now()
+		app.start.Set(time.Now())
 		app.scroll.Set(0)
 		app.run.Update(func(run *int) { *run++ })
 	case ranch.KeyQ, ranch.KeyEsc:
@@ -165,7 +165,7 @@ func (app *App) Render() ranch.Element {
 			ranch.ScrollView{
 				Offset: app.scroll,
 				Child: &components.Tick{
-					Start:   app.start,
+					Start:   app.start.Get(),
 					UntilMs: md.StreamMs(speed),
 					Build:   func(tMs int) ranch.Element { return md.Frame(width, tMs, speed) },
 				},

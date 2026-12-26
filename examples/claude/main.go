@@ -169,21 +169,22 @@ type App struct {
 	follow *components.Follower
 	names  []string
 	dir    string
-	start  time.Time
+	start  *ranch.Store[time.Time]
 	// inline reports inline drawing. The root then leaves the height to the
 	// content, so an inline frame reserves no rows.
 	inline bool
 }
 
 // OnMount starts the application clock when the app mounts.
-func (app *App) OnMount() { app.start = time.Now() }
+func (app *App) OnMount() { app.start.Set(time.Now()) }
 
 // nowMs reports the application clock in milliseconds.
 func (app *App) nowMs() int {
-	if app.start.IsZero() {
+	start := app.start.Get()
+	if start.IsZero() {
 		return 0
 	}
-	ms := int(time.Since(app.start) / time.Millisecond)
+	ms := int(time.Since(start) / time.Millisecond)
 	if ms < 0 {
 		return 0
 	}
@@ -308,11 +309,12 @@ func (app *App) interrupt() bool {
 		if len(s.Turns) == 0 {
 			return
 		}
-		t := &s.Turns[len(s.Turns)-1]
-		if !t.busyAt(now) {
+		if !s.Turns[len(s.Turns)-1].busyAt(now) {
 			return
 		}
-		t.Interrupted = true
+		turns := append([]turn(nil), s.Turns...)
+		turns[len(turns)-1].Interrupted = true
+		s.Turns = turns
 		stopped = true
 	})
 	return stopped
@@ -430,7 +432,7 @@ func (app *App) Render() ranch.Element {
 		latest := s.Turns[len(s.Turns)-1]
 		if latest.busyAt(now) {
 			return &components.Tick{
-				Start:   app.start,
+				Start:   app.start.Get(),
 				UntilMs: latest.StartMs + tickEnd*frameMs,
 				Build:   build,
 			}
@@ -479,16 +481,17 @@ func (app *App) view(s state, colors uikit.Colors, tMs int, size ranch.Size) ran
 	if !app.inline {
 		root.Height = size.Height
 	}
-	return ranch.Box{Style: root, Children: []ranch.Element{transcriptScroll(content, app.follow.Offset), bottom}}
+	return ranch.Box{Style: root, Children: []ranch.Element{transcriptScroll(content, app.follow.Offset, viewport), bottom}}
 }
 
 // transcriptScroll clips the transcript into the space the root leaves above
 // the bottom block.
-func transcriptScroll(content ranch.Element, offset *ranch.Store[int]) ranch.Element {
+func transcriptScroll(content ranch.Element, offset *ranch.Store[int], height int) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 		Children: []ranch.Element{
 			ranch.ScrollView{
+				Style:  ranch.ScrollStyle{Height: height},
 				Offset: offset,
 				Child:  content,
 			},
@@ -628,7 +631,7 @@ func (app *App) turnRows(t turn, colors uikit.Colors, tMs, width int) []ranch.El
 
 // doneAt formats the completion time of a finished turn.
 func (app *App) doneAt(t turn) string {
-	at := app.start.Add(time.Duration(t.StartMs+tickEnd*frameMs) * time.Millisecond)
+	at := app.start.Get().Add(time.Duration(t.StartMs+tickEnd*frameMs) * time.Millisecond)
 	return at.Format("3:04 PM")
 }
 
@@ -953,7 +956,7 @@ func newApp() (ranch.Component, *App, error) {
 		theme:  ranch.NewStore(0),
 		follow: components.NewFollower(ranch.NewStore(0)),
 		dir:    currentDir(),
-		start:  time.Now(),
+		start:  ranch.NewStore(time.Now()),
 	}
 	provider, err := uikit.MaterialKit(app, uikit.Options{
 		Themes:       append([]uikit.Theme{claudeTheme}, themes.All()...),

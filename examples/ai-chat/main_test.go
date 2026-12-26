@@ -71,17 +71,40 @@ func TestAiChatDrawsRoleGutters(t *testing.T) {
 	}
 }
 
+// waitFramesIdle waits until no frame completed for quiet, so an animation that
+// settles under load does not make a fixed sleep flaky.
+func waitFramesIdle(h *rentest.Handle, quiet time.Duration) bool {
+	deadline := time.Now().Add(6 * time.Second)
+	last := h.Frames()
+	stableSince := time.Now()
+	for time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+		now := h.Frames()
+		if now != last {
+			last = now
+			stableSince = time.Now()
+			continue
+		}
+		if time.Since(stableSince) >= quiet {
+			return true
+		}
+	}
+	return false
+}
+
 func TestAiChatStopsAnimatingWhenFinished(t *testing.T) {
 	h, _ := renderChat(t)
-	// The transcript runs ~6.2s, longer than one rentest WaitFor window.
-	finished := false
-	for tries := 0; tries < 4 && !finished; tries++ {
-		finished = h.WaitFor(func() bool { return strings.Contains(h.Text(), "active theme.") })
+	for tries := 0; tries < 4; tries++ {
+		if h.WaitFor(func() bool { return strings.Contains(h.Text(), "active theme.") }) {
+			break
+		}
+		if tries == 3 {
+			t.Fatalf("screen = %q, want the full answer text", h.Text())
+		}
 	}
-	if !finished {
-		t.Fatalf("screen = %q, want the full answer text", h.Text())
+	if !waitFramesIdle(h, 300*time.Millisecond) {
+		t.Fatalf("frames kept growing after the transcript finished")
 	}
-	time.Sleep(200 * time.Millisecond)
 	before := h.Frames()
 	time.Sleep(300 * time.Millisecond)
 	if after := h.Frames(); after != before {

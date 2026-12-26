@@ -50,9 +50,9 @@ func TestAgyWelcomeScreen(t *testing.T) {
 }
 
 func TestAgyFailedPingTurn(t *testing.T) {
-	h, _ := renderAgy(t)
+	h, app := renderAgy(t)
 	h.Type("ping google -c 20")
-	h.Key(ranch.KeyEnter)
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
 	for _, want := range []string{
 		"> ping google -c 20",
 		"● Ran (ping google -c 20) failed (ctrl+o to expand)",
@@ -69,7 +69,7 @@ func TestAgyFailedPingTurn(t *testing.T) {
 func TestAgySuccessTurnShowsStatusTaskAndSummary(t *testing.T) {
 	h, app := renderAgy(t)
 	h.Type("google.com")
-	h.Key(ranch.KeyEnter)
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
 	if !h.WaitFor(func() bool {
 		text := h.Text()
 		return strings.Contains(text, "Running command...") && strings.Contains(text, "└ Tip: Use /btw")
@@ -101,9 +101,9 @@ func TestAgySuccessTurnShowsStatusTaskAndSummary(t *testing.T) {
 }
 
 func TestAgyCtrlOTogglesExpandedOutput(t *testing.T) {
-	h, _ := renderAgy(t)
+	h, app := renderAgy(t)
 	h.Type("google.com")
-	h.Key(ranch.KeyEnter)
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
 	if !h.WaitText("● Ran (ping google.com -c 20) (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the collapsed tool row", h.Text())
 	}
@@ -141,7 +141,7 @@ func TestAgyComposerMultiline(t *testing.T) {
 	if !h.WaitText("third line") {
 		t.Fatalf("screen = %q, want the multiline draft visible", h.Text())
 	}
-	h.Key(ranch.KeyEnter)
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
 	if !h.WaitText("Running command...") {
 		t.Fatalf("screen = %q, want enter to submit the multiline prompt", h.Text())
 	}
@@ -227,7 +227,7 @@ func TestAgyTallTranscriptClipsAndFollows(t *testing.T) {
 			})
 		}
 	})
-	h := rentest.Render(t, provider, rentest.Size{Width: 234, Height: 58})
+	h := rentest.Render(t, provider, rentest.Size{Width: 234, Height: 30})
 	t.Cleanup(h.Close)
 	if !h.WaitText("auto · Gemini Helium · medium") {
 		t.Fatalf("screen = %q, want the footer kept at the bottom", h.Text())

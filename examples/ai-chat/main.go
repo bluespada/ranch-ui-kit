@@ -113,13 +113,13 @@ type App struct {
 	// new start time.
 	run    *ranch.Store[int]
 	follow *components.Follower
-	start  time.Time
+	start  *ranch.Store[time.Time]
 	names  []string
 	inline bool
 }
 
 // OnMount starts the transcript when the application mounts.
-func (app *App) OnMount() { app.start = time.Now() }
+func (app *App) OnMount() { app.start.Set(time.Now()) }
 
 // OnKey implements ranch.KeyHandler.
 func (app *App) OnKey(key ranch.Key) bool {
@@ -131,7 +131,7 @@ func (app *App) OnKey(key ranch.Key) bool {
 		app.theme.Update(func(index *int) { *index = (*index + 1) % len(app.names) })
 		uikit.SetTheme(app.names[app.theme.Get()])
 	case ranch.KeyR:
-		app.start = time.Now()
+		app.start.Set(time.Now())
 		app.follow.Pin()
 		app.run.Update(func(run *int) { *run++ })
 	case ranch.KeyQ, ranch.KeyEsc:
@@ -153,7 +153,7 @@ func (app *App) Render() ranch.Element {
 	themeName := theme.Name()
 	size := ranch.TerminalSize()
 	return &components.Tick{
-		Start:   app.start,
+		Start:   app.start.Get(),
 		UntilMs: tickEnd * frameTickMs,
 		Build: func(tMs int) ranch.Element {
 			tick := min(tMs/frameTickMs, tickEnd)
@@ -415,7 +415,7 @@ func playhead(tick int) string {
 
 // newApp builds the app and the MaterialKit provider around it.
 func newApp() (ranch.Component, *App, error) {
-	app := &App{theme: ranch.NewStore(0), run: ranch.NewStore(0), follow: components.NewFollower(ranch.NewStore(0)), start: time.Now()}
+	app := &App{theme: ranch.NewStore(0), run: ranch.NewStore(0), follow: components.NewFollower(ranch.NewStore(0)), start: ranch.NewStore(time.Now())}
 	provider, err := uikit.MaterialKit(app, uikit.Options{
 		Themes:               themes.All(),
 		DefaultTheme:         "default",

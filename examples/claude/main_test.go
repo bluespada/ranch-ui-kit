@@ -53,9 +53,9 @@ func TestClaudeWelcomeScreen(t *testing.T) {
 }
 
 func TestClaudeTurnRunsScriptedSteps(t *testing.T) {
-	h, _ := renderClaude(t)
+	h, app := renderClaude(t)
 	h.Type("do ping google.com -c 20")
-	h.Key(ranch.KeyEnter)
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
 	if !h.WaitText("❯ do ping google.com -c 20") {
 		t.Fatalf("screen = %q, want the user prompt row", h.Text())
 	}
@@ -96,7 +96,7 @@ func TestClaudeComposerMultiline(t *testing.T) {
 	if !h.WaitText("third line") {
 		t.Fatalf("screen = %q, want the multiline draft visible", h.Text())
 	}
-	h.Key(ranch.KeyEnter)
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
 	if !h.WaitText("Thinking… (esc to interrupt") {
 		t.Fatalf("screen = %q, want enter to submit the multiline prompt", h.Text())
 	}
@@ -192,7 +192,7 @@ func TestClaudeTallTranscriptClipsAndFollows(t *testing.T) {
 			})
 		}
 	})
-	h := rentest.Render(t, provider, rentest.Size{Width: 110, Height: 36})
+	h := rentest.Render(t, provider, rentest.Size{Width: 110, Height: 24})
 	t.Cleanup(h.Close)
 	if !h.WaitText("bypass permissions on") {
 		t.Fatalf("screen = %q, want the footer kept at the bottom", h.Text())
