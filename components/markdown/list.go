@@ -61,7 +61,7 @@ func (e *emitter) pushItem(prefix styledLine, body styledLine) {
 		if i == 0 {
 			head = prefix
 		}
-		e.lines = append(e.lines, wrapOneHang(joinStyled(head, ln), e.width, hang)...)
+		e.lines = appendWrapHang(e.lines, joinStyled(head, ln), e.width, hang)
 	}
 	e.addDecor(from, hang)
 }
@@ -151,7 +151,7 @@ func (e *emitter) emitListItem(li *ast.ListItem, prefix styledLine, depth int, t
 			return
 		}
 		for _, ln := range splitStyledLines(body) {
-			e.lines = append(e.lines, wrapOneHang(joinStyled(indentPrefix, ln), e.width, hang)...)
+			e.lines = appendWrapHang(e.lines, joinStyled(indentPrefix, ln), e.width, hang)
 		}
 	}
 	markOnly := func() {
@@ -183,7 +183,7 @@ func (e *emitter) emitListItem(li *ast.ListItem, prefix styledLine, depth int, t
 func (e *emitter) itemTextString(n ast.Node, task bool) styledLine {
 	saved := e.gate
 	e.gate = gateState{active: true}
-	var b lineBuilder
+	b := e.newLineBuilder()
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		if task {
 			if _, ok := child.(*extensionast.TaskCheckBox); ok {

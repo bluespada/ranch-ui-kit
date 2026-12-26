@@ -261,7 +261,7 @@ func (e *emitter) rawTableFallback(data *tableData, cols int) []styledLine {
 	var out []styledLine
 	border := e.resolved.tableBorder
 	rowLines := func(r [][]styledLine) {
-		var b lineBuilder
+		b := e.newLineBuilder()
 		for i := 0; i < cols; i++ {
 			cell := styledLine{}
 			if i < len(r) && len(r[i]) > 0 {
@@ -275,7 +275,7 @@ func (e *emitter) rawTableFallback(data *tableData, cols int) []styledLine {
 			b.writeLine(cell)
 		}
 		b.write(border, " |")
-		out = append(out, wrapOne(b.line(), e.width)...)
+		out = appendWrap(out, b.line(), e.width)
 	}
 	rowLines(data.header)
 	for _, row := range data.body {
@@ -350,7 +350,7 @@ func (e *emitter) drawTable(data *tableData, widths []int, aligns []extensionast
 // padding around a cell carry the border color on their own run, and a
 // cell's text keeps whatever color its own runs asked for.
 func (e *emitter) bodyLine(row [][]styledLine, widths []int, aligns []extensionast.Alignment, bar styleRun) styledLine {
-	var b lineBuilder
+	b := e.newLineBuilder()
 	for i, w := range widths {
 		b.write(bar, "│")
 		cell := styledLine{}

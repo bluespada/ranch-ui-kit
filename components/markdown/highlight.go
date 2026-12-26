@@ -16,15 +16,6 @@ import (
 // It reports ok=false for a bare or unknown language, which makes
 // the caller fall back to a verbatim render. Content is never
 // sniffed, so auto-detection cannot surprise the user.
-// lexerFor resolves one language name to a coalescing lexer through the one cached resolver.
-//
-// Discovery is per-language, never per frame, and a name with no lexer is reported as absent rather than sniffed
-// from content, which keeps an unknown language on the verbatim path. The cache itself lives in the lexer package
-// so a fence's language name and a transcript row's file name resolve through the same implementation.
-func (r *Renderer) lexerFor(lang string) chroma.Lexer {
-	return r.lexers.Resolve(lang, lexers.Get)
-}
-
 // highlight tokenizes a code body for one explicitly named language. It reports
 // ok=false for a bare or unknown language, which makes the caller fall back to a
 // verbatim render. Content is never sniffed, so auto-detection cannot surprise
@@ -41,7 +32,7 @@ func (e *emitter) highlight(lang string, body []string, closed bool) ([]styledLi
 	if lang == "" {
 		return nil, false
 	}
-	lexer := e.lexers(lang)
+	lexer := e.lexers.Resolve(lang, lexers.Get)
 	if lexer == nil {
 		return nil, false
 	}

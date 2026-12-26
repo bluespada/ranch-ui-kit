@@ -486,7 +486,7 @@ func (r *Renderer) wrapLines(br renderedBlock, width int) renderedBlock {
 	wrapped := r.scratch.wrapped[:0]
 	for i, ln := range br.lines {
 		starts[i] = len(wrapped)
-		wrapped = append(wrapped, wrapOne(ln, width)...)
+		wrapped = appendWrap(wrapped, ln, width)
 	}
 	starts[len(br.lines)] = len(wrapped)
 	r.scratch.wrapped = wrapped

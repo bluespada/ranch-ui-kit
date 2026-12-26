@@ -23,10 +23,16 @@ type styledLine struct {
 }
 
 // lineBuilder assembles one styledLine from styled writes, expanding tabs the
-// way the display pipeline always did.
+// way the display pipeline always did. plain only holds bytes once a line has
+// more than one span, so the common one-run line allocates no byte buffer.
 type lineBuilder struct {
 	spans []lineSpan
 	plain []byte
+	// arena, when set, is the emitter's per-render span storage. Spans are
+	// appended there so a render allocates one backing array for all its lines
+	// instead of one slice per line.
+	arena *[]lineSpan
+	start int
 }
 
 // write appends text in one style. Tabs expand to spaces so the width pipeline
@@ -36,8 +42,27 @@ func (b *lineBuilder) write(st styleRun, text string) {
 		return
 	}
 	text = ExpandTabs(text)
-	b.spans = append(b.spans, lineSpan{text: text, style: st})
-	b.plain = append(b.plain, text...)
+	b.appendSpan(lineSpan{text: text, style: st})
+}
+
+// appendSpan adds one span, filling plain from the first span the moment a
+// second span arrives.
+func (b *lineBuilder) appendSpan(sp lineSpan) {
+	if n := len(b.spans); n == 1 {
+		b.plain = append(b.plain, b.spans[0].text...)
+		b.plain = append(b.plain, sp.text...)
+	} else if n > 1 {
+		b.plain = append(b.plain, sp.text...)
+	}
+	if b.arena == nil {
+		b.spans = append(b.spans, sp)
+		return
+	}
+	if len(b.spans) == 0 {
+		b.start = len(*b.arena)
+	}
+	*b.arena = append(*b.arena, sp)
+	b.spans = (*b.arena)[b.start:len(*b.arena):len(*b.arena)]
 }
 
 // writeLine appends an already structured line.
@@ -45,8 +70,9 @@ func (b *lineBuilder) writeLine(l styledLine) {
 	if len(l.spans) == 0 {
 		return
 	}
-	b.spans = append(b.spans, l.spans...)
-	b.plain = append(b.plain, l.plain...)
+	for _, sp := range l.spans {
+		b.appendSpan(sp)
+	}
 }
 
 // line returns the assembled line. A single span shares its string as the
@@ -85,6 +111,9 @@ func (l styledLine) slice(start, end int) styledLine {
 	}
 	if start >= end {
 		return styledLine{}
+	}
+	if start == 0 && end == len(l.plain) {
+		return l
 	}
 	spans := make([]lineSpan, 0, len(l.spans))
 	pos := 0
@@ -224,26 +253,12 @@ func (l styledLine) ansi() string {
 	if len(l.spans) == 0 {
 		return ""
 	}
+	if len(l.spans) == 1 && l.spans[0].style.empty() {
+		return l.spans[0].text
+	}
 	var b strings.Builder
 	for _, sp := range l.spans {
 		b.WriteString(sp.style.Styled(sp.text))
 	}
 	return b.String()
-}
-
-// styledLineFromANSI converts one SGR-styled string to a structured line. It is
-// used only for mermaid art, which still formats through ANSI strings.
-func styledLineFromANSI(s string) styledLine {
-	spans := Spans(s)
-	if len(spans) == 0 {
-		return styledLine{}
-	}
-	out := styledLine{spans: make([]lineSpan, 0, len(spans))}
-	var plain strings.Builder
-	for _, sp := range spans {
-		out.spans = append(out.spans, lineSpan{text: sp.Text, style: styleRunFromTextStyle(sp.Style)})
-		plain.WriteString(sp.Text)
-	}
-	out.plain = plain.String()
-	return out
 }

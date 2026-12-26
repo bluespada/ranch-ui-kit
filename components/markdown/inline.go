@@ -29,9 +29,15 @@ func (e *emitter) inlineString(n ast.Node) styledLine {
 // childInline renders all inline children of n into one line under the current
 // gate and style state.
 func (e *emitter) childInline(n ast.Node) styledLine {
-	var b lineBuilder
+	b := e.newLineBuilder()
 	e.writeChildren(n, &b)
 	return b.line()
+}
+
+// newLineBuilder returns a builder whose spans come from the emitter's
+// per-render span storage.
+func (e *emitter) newLineBuilder() lineBuilder {
+	return lineBuilder{arena: &e.spanBuf}
 }
 
 // writeChildren renders every inline child of n into b.

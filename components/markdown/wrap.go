@@ -271,30 +271,28 @@ func urlFits(u clusterSpan, start, limit int) bool {
 	return u.end-from <= limit-(from-start)
 }
 
+// appendWrap folds one styled line at the line's own indent.
+func appendWrap(dst []styledLine, line styledLine, width int) []styledLine {
+	return appendWrapHang(dst, line, width, -1)
+}
+
 // wrapOne folds a single styled line to width cells, hanging the continuation
 // lines at the leading indent the line itself carries.
 func wrapOne(line styledLine, width int) []styledLine {
-	return wrapHang(line, width, -1)
+	return appendWrap(nil, line, width)
 }
 
-// wrapOneHang folds a line whose continuation lines hang at an explicit
-// column. A list item's marker is a glyph rather than indentation, so the wrap
-// cannot read the column off the line: the caller knows it.
-func wrapOneHang(line styledLine, width, hang int) []styledLine {
-	return wrapHang(line, width, hang)
-}
-
-// wrapHang folds one styled line to width cells. A negative hang derives the
-// indent from the line's own leading spaces, which is what a wrapped paragraph
-// needs; a list item passes its marker width instead.
-func wrapHang(line styledLine, width, hang int) []styledLine {
+// appendWrapHang folds one styled line to width cells and appends the resulting
+// lines to dst. A negative hang derives the indent from the line's own leading
+// spaces; a list item passes its marker width instead.
+func appendWrapHang(dst []styledLine, line styledLine, width, hang int) []styledLine {
 	if width <= 0 || line.width() <= width {
-		return []styledLine{line}
+		return append(dst, line)
 	}
 	text := line.plain
 	clusters := clustersOfPlain(text)
 	if len(clusters) == 0 {
-		return []styledLine{line}
+		return append(dst, line)
 	}
 	urls := urlSpans(text, clusters)
 	indent := hang
@@ -302,7 +300,7 @@ func wrapHang(line styledLine, width, hang int) []styledLine {
 		indent = indentCells(clusters)
 	}
 	indentPrefix := plainStyledLine(strings.Repeat(" ", indent), styleRun{})
-	var out []styledLine
+	mark := len(dst)
 	start := 0
 	first := true
 	for start < len(clusters) {
@@ -320,7 +318,7 @@ func wrapHang(line styledLine, width, hang int) []styledLine {
 		if !first {
 			head = joinStyled(indentPrefix, head)
 		}
-		out = append(out, head)
+		dst = append(dst, head)
 		first = false
 		next := skipSpaces(clusters, text, consumed)
 		if next <= start {
@@ -328,10 +326,10 @@ func wrapHang(line styledLine, width, hang int) []styledLine {
 		}
 		start = next
 	}
-	if len(out) == 0 {
-		return []styledLine{line}
+	if len(dst) == mark {
+		return append(dst, line)
 	}
-	return out
+	return dst
 }
 
 // tabStop is the spaces one tab becomes. A tab is four spaces regardless of

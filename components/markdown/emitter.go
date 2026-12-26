@@ -3,9 +3,10 @@
 package markdown
 
 import (
-	"github.com/alecthomas/chroma/v2"
 	"github.com/bluespada/ranch"
 	"github.com/yuin/goldmark/ast"
+
+	"github.com/bluespada/ranch-ui-kit/components/markdown/lexer"
 )
 
 // The emphasis attributes one inline run can carry. They identify strong,
@@ -25,6 +26,10 @@ type emitter struct {
 	codes    map[string][]styledLine
 	src      []byte
 	lines    []styledLine
+	// spanBuf is the backing storage for the spans line builders allocate
+	// during one render. It is reset with the emitter and keeps its capacity
+	// between renders.
+	spanBuf []lineSpan
 	// blocks records the code blocks this render produced, in document
 	// order, so a copy can hand back the body as written.
 	blocks []CodeBlock
@@ -47,7 +52,7 @@ type emitter struct {
 	linkURL string
 	osc8    bool
 	width   int
-	lexers  func(string) chroma.Lexer
+	lexers  *lexer.Cache
 	// open is the renderer's memo for the fence currently streaming. It lives
 	// on the renderer rather than the emitter because one render builds a fresh
 	// emitter, while a streamed fence spans many renders.
@@ -148,6 +153,7 @@ func (r *Renderer) renderLines(doc *ast.Document, src []byte, width int, bound i
 func (r *Renderer) resetEmitter(src []byte, width, bound int) *emitter {
 	e := &r.scratch.emitter
 	lines := e.lines[:0]
+	spanBuf := e.spanBuf[:0]
 	blocks := e.blocks[:0]
 	attrs := e.attrs[:0]
 	fixed := e.fixed[:0]
@@ -158,7 +164,7 @@ func (r *Renderer) resetEmitter(src []byte, width, bound int) *emitter {
 		codes:         r.codeCache,
 		osc8:          r.osc8,
 		width:         width,
-		lexers:        r.lexerFor,
+		lexers:        &r.lexers,
 		open:          &r.fenceMemo,
 		src:           src,
 		bound:         bound,
@@ -166,6 +172,7 @@ func (r *Renderer) resetEmitter(src []byte, width, bound int) *emitter {
 		literalMarkup: r.literalMarkup,
 	}
 	e.lines = lines
+	e.spanBuf = spanBuf
 	e.blocks = blocks
 	e.attrs = attrs
 	e.fixed = fixed

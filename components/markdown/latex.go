@@ -152,13 +152,14 @@ func findCheckpointText(text string) int {
 	// is only ever taken between two items of one list and never inside an item that a
 	// continuation or a nested block could still extend.
 	itemEnd := 0
-	lines := strings.Split(text, "\n")
-	if strings.HasSuffix(text, "\n") {
-		lines = lines[:len(lines)-1]
-	}
-	for i, line := range lines {
+	for offset < len(text) {
+		lineEnd := offset
+		for lineEnd < len(text) && text[lineEnd] != '\n' {
+			lineEnd++
+		}
+		line := text[offset:lineEnd]
 		body := strings.TrimLeft(line, " \t")
-		end := offset + len(line)
+		end := lineEnd
 		terminated := end < len(text) && text[end] == '\n'
 		// hasBlankAfter reports whether the first non-blank byte past the block
 		// end is a newline. A block whose text ends at the buffer end, or whose
@@ -201,7 +202,7 @@ func findCheckpointText(text string) int {
 			// opens a new block.
 			topLevel = false
 			itemEnd = 0
-		case terminated && i+1 < len(lines) && lines[i+1] == "" && hasBlankAfter:
+		case terminated && end+1 < len(text) && text[end+1] == '\n' && hasBlankAfter:
 			// A top-level line whose block the source already closed, which only a blank
 			// line below it proves. The offset is the block's own last byte, before its
 			// newline, so the newline and the blank line after it stay in the tail.

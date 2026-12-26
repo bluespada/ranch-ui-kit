@@ -83,30 +83,6 @@ func (r styleRun) textStyle() ranch.TextStyle {
 	return ts
 }
 
-// styleRunFromTextStyle converts a ranch TextStyle back into a run style.
-func styleRunFromTextStyle(ts ranch.TextStyle) styleRun {
-	var attrs style.Attrs
-	for _, entry := range [...]struct {
-		on   bool
-		attr style.Attrs
-	}{
-		{ts.Bold, style.Bold},
-		{ts.Dim, style.Dim},
-		{ts.Italic, style.Italic},
-		{ts.Underline, style.Underline},
-		{ts.Blink, style.Blink},
-		{ts.Reverse, style.Reverse},
-		{ts.Strike, style.Strike},
-		{ts.Hidden, style.Hidden},
-		{ts.Overline, style.Overline},
-	} {
-		if entry.on {
-			attrs |= entry.attr
-		}
-	}
-	return styleRun{st: ranch.Style{Fg: ts.Color, Bg: ts.Background, Attrs: attrs, Link: ts.Link}}
-}
-
 // mergeStyles layers over on base: over's foreground, background, and link win
 // when set, and attributes accumulate.
 func mergeStyles(base, over styleRun) styleRun {
