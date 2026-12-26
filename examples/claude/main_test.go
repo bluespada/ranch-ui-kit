@@ -240,6 +240,20 @@ func TestMatchCommand(t *testing.T) {
 	}
 }
 
+// TestClaudeAnswerSurvivesResize pins the markdown answer to the app's one
+// renderer: a resize re-renders the parsed document instead of dropping it.
+func TestClaudeAnswerSurvivesResize(t *testing.T) {
+	h, app := renderClaude(t)
+	h.Type("do ping google.com -c 20")
+	app.OnKey(ranch.Key{Code: ranch.KeyEnter})
+	waitTextLong(t, h, "All 20 pings got through")
+	h.Resize(140, 40)
+	h.Wait()
+	if !h.WaitText("All 20 pings got through") {
+		t.Fatalf("screen = %q, want the answer after resize", h.Text())
+	}
+}
+
 func TestElapsedSeconds(t *testing.T) {
 	if got := elapsedSeconds(0); got != 0 {
 		t.Fatalf("elapsedSeconds(0) = %d, want 0", got)

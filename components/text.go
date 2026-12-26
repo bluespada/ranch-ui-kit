@@ -190,8 +190,8 @@ func (t Text) Frames(speedIndex int) []ranch.Element {
 // Frame returns the text after tMs milliseconds of the stream at speed, in
 // runes per second: the runes that have arrived, with the effect on the newest
 // ones. It is the per-frame form of Frames for a caller that drives the clock
-// itself, such as a Tick. When Finished is set the whole Content is returned
-// with no animation.
+// itself, such as a timeline worker. When Finished is set the whole Content is
+// returned with no animation.
 func (t Text) Frame(tMs, speed int) ranch.Element {
 	if t.Finished {
 		return t.still()

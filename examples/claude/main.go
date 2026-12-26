@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -170,13 +171,82 @@ type App struct {
 	names  []string
 	dir    string
 	start  *ranch.Store[time.Time]
+	// ms is the scripted timeline clock the view reads. The timeline worker
+	// advances it while a turn runs so the engine redraws the growing view.
+	ms       *ranch.Store[int]
+	ctx      context.Context
+	cancel   context.CancelFunc
+	timeline context.CancelFunc
+	// answer is the one markdown renderer of the assistant answer: it keeps
+	// the parsed document across frames and resizes, so a resize re-renders
+	// instead of dropping the rendered text.
+	answer *components.Markdown
 	// inline reports inline drawing. The root then leaves the height to the
 	// content, so an inline frame reserves no rows.
 	inline bool
 }
 
-// OnMount starts the application clock when the app mounts.
-func (app *App) OnMount() { app.start.Set(time.Now()) }
+// OnMount starts the application clock and the worker context when the app mounts.
+func (app *App) OnMount() {
+	app.ctx, app.cancel = context.WithCancel(context.Background())
+	app.start.Set(time.Now())
+}
+
+// OnUnmount stops the timeline worker and cancels the worker context.
+func (app *App) OnUnmount() {
+	app.stopTimeline()
+	if app.cancel != nil {
+		app.cancel()
+		app.cancel = nil
+	}
+}
+
+// startTimeline runs the scripted turn on a worker that advances the clock
+// store the view reads. It writes the store once per frame while a turn runs
+// and stops when the turn settles, so the loop goes idle after the turn.
+func (app *App) startTimeline() {
+	app.stopTimeline()
+	root := app.ctx
+	if root == nil {
+		root = context.Background()
+	}
+	ctx, cancel := context.WithCancel(root)
+	app.timeline = cancel
+	app.ms.Set(app.nowMs())
+	ranch.Go(func() {
+		ticker := time.NewTicker(frameMs * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ms := app.nowMs()
+				app.ms.Set(ms)
+				if !app.busyAt(ms) {
+					return
+				}
+			}
+		}
+	})
+}
+
+// stopTimeline cancels the timeline worker if it is running.
+func (app *App) stopTimeline() {
+	if app.timeline != nil {
+		app.timeline()
+		app.timeline = nil
+	}
+}
+
+// busyAt reports whether the newest turn still runs at application time ms.
+func (app *App) busyAt(ms int) bool {
+	turns := app.store.Get().Turns
+	if len(turns) == 0 {
+		return false
+	}
+	return turns[len(turns)-1].busyAt(ms)
+}
 
 // nowMs reports the application clock in milliseconds.
 func (app *App) nowMs() int {
@@ -298,6 +368,7 @@ func (app *App) submit() bool {
 		s.Cursor = ranch.InputCursor{}
 	})
 	app.follow.Pin()
+	app.startTimeline()
 	return true
 }
 
@@ -317,16 +388,15 @@ func (app *App) interrupt() bool {
 		s.Turns = turns
 		stopped = true
 	})
+	if stopped {
+		app.ms.Set(now)
+	}
 	return stopped
 }
 
 // busy reports whether the newest turn still streams.
 func (app *App) busy() bool {
-	turns := app.store.Get().Turns
-	if len(turns) == 0 {
-		return false
-	}
-	return turns[len(turns)-1].busyAt(app.nowMs())
+	return app.busyAt(app.nowMs())
 }
 
 // cyclePermission moves to the next permission mode in the footer.
@@ -417,28 +487,15 @@ func (app *App) appendInfo(prompt, note string) {
 	app.follow.Pin()
 }
 
-// Render implements ranch.Component. While a turn runs the transcript renders
-// on ranch's frame clock through components.Tick; once the turn settles the
-// app renders statically and the frame clock goes idle.
+// Render implements ranch.Component. The view reads the timeline clock from a
+// store the worker advances while a turn runs, so the engine redraws the
+// transcript and goes idle once the turn settles.
 func (app *App) Render() ranch.Element {
 	s := app.store.Use()
 	colors := uikit.UseColors()
-	now := app.nowMs()
-	// TerminalSize is only available during Render; capture it for the Tick
-	// build, which runs during measure and paint outside the render session.
+	tMs := ranch.Use(app.ms, func(ms *int) int { return *ms })
 	size := ranch.TerminalSize()
-	build := func(tMs int) ranch.Element { return app.view(s, colors, tMs, size) }
-	if len(s.Turns) > 0 {
-		latest := s.Turns[len(s.Turns)-1]
-		if latest.busyAt(now) {
-			return &components.Tick{
-				Start:   app.start.Get(),
-				UntilMs: latest.StartMs + tickEnd*frameMs,
-				Build:   build,
-			}
-		}
-	}
-	return build(now)
+	return app.view(s, colors, tMs, size)
 }
 
 // view lays out the transcript, slash menu, composer, and footer.
@@ -611,16 +668,16 @@ func (app *App) turnRows(t turn, colors uikit.Colors, tMs, width int) []ranch.El
 		rows = append(rows, toolCell(colors, true), workingLine(colors, tMs-t.StartMs, "Running", tick))
 	case phaseAnswer:
 		rows = append(rows, summaryLine(colors, tickToolDone*frameMs/1000))
-		rows = append(rows, answerRow(colors, tMs-t.StartMs-tickAnswer*frameMs, width, false))
+		rows = append(rows, app.answerRow(colors, tMs-t.StartMs-tickAnswer*frameMs, width, false))
 		rows = append(rows, workingLine(colors, tMs-t.StartMs, "Brewing", tick))
 	case phaseDone:
 		rows = append(rows, summaryLine(colors, tickToolDone*frameMs/1000))
-		rows = append(rows, answerRow(colors, 0, width, true))
+		rows = append(rows, app.answerRow(colors, 0, width, true))
 		rows = append(rows, doneLine(colors, tickEnd*frameMs/1000, app.doneAt(t)))
 	case phaseInterrupted:
 		if tick >= tickAnswer {
 			rows = append(rows, summaryLine(colors, tickToolDone*frameMs/1000))
-			rows = append(rows, answerRow(colors, tMs-t.StartMs-tickAnswer*frameMs, width, false))
+			rows = append(rows, app.answerRow(colors, tMs-t.StartMs-tickAnswer*frameMs, width, false))
 		} else if tick >= tickToolStart {
 			rows = append(rows, toolCell(colors, false))
 		}
@@ -722,14 +779,13 @@ func summaryLine(colors uikit.Colors, seconds int) ranch.Element {
 }
 
 // answerRow draws the assistant's markdown answer after the white bullet. The
-// markdown streams rune by rune through components.Markdown and settles to the
-// still document when the turn finishes.
-func answerRow(colors uikit.Colors, rowMs, width int, settled bool) ranch.Element {
-	md := &components.Markdown{
-		Content: answerText,
-		Style:   colors.MarkdownStyle(),
-		Effect:  components.Opacity,
-	}
+// markdown streams rune by rune through the app's one components.Markdown and
+// settles to the still document when the turn finishes. Reusing the component
+// keeps the parsed document across frames and resizes: a new component per
+// frame would start with an empty document and drop the answer.
+func (app *App) answerRow(colors uikit.Colors, rowMs, width int, settled bool) ranch.Element {
+	md := app.answer
+	md.Style = colors.MarkdownStyle()
 	contentWidth := max(width-2, 1)
 	var content ranch.Element
 	if settled {
@@ -957,6 +1013,8 @@ func newApp() (ranch.Component, *App, error) {
 		follow: components.NewFollower(ranch.NewStore(0)),
 		dir:    currentDir(),
 		start:  ranch.NewStore(time.Now()),
+		ms:     ranch.NewStore(0),
+		answer: &components.Markdown{Content: answerText, Effect: components.Opacity},
 	}
 	provider, err := uikit.MaterialKit(app, uikit.Options{
 		Themes:       append([]uikit.Theme{claudeTheme}, themes.All()...),
