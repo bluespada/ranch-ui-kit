@@ -109,21 +109,14 @@ func (app *App) OnKey(key ranch.Key) bool {
 	return false
 }
 
-// Render implements ranch.Component. While the sign-in spinner runs the view
-// renders on the frame clock; the clock stops once the dashboard is pushed.
+// Render implements ranch.Component. The sign-in spinner is a ranch.Animate,
+// so the engine keeps drawing while it runs and the worker that finishes the
+// sign-in wakes the loop with the state change.
 func (app *App) Render() ranch.Element {
 	app.focus.Use()
 	state := app.state.Use()
 	colors := uikit.UseColors()
 	size := ranch.TerminalSize()
-	if state.SigningIn {
-		start := time.UnixMilli(state.SignInAtMs)
-		return &components.Tick{
-			Start:   start,
-			UntilMs: signInMs + frameMs,
-			Build:   func(int) ranch.Element { return app.loginView(state, colors, size) },
-		}
-	}
 	return app.loginView(state, colors, size)
 }
 

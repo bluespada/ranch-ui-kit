@@ -3,11 +3,11 @@
 // while running and settle when done, and finally a streaming answer. Each row
 // tracks its own elapsed time, and the transcript replays when it finishes.
 //
-// The transcript runs on ranch's frame clock through components.Tick, so the
-// application starts no timer: the engine draws frames while the transcript
-// runs and goes idle once the answer settles. Each streaming row streams from
-// its own start time, so a row that appears late in the transcript animates
-// from its first rune.
+// A timeline worker advances the transcript clock store once per frame while
+// the transcript runs and stops once the answer settles, so the engine redraws
+// the growing view and then goes idle. Each streaming row streams from its own
+// start time, so a row that appears late in the transcript animates from its
+// first rune.
 //
 // The app is wrapped in MaterialKit: colors come from the active theme, space
 // cycles themes, and r replays the transcript.
@@ -17,6 +17,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"math"
@@ -104,9 +105,9 @@ const (
 	gutterTool      = "•"
 )
 
-// App is the application component. The transcript runs on ranch's frame
-// clock through components.Tick, so the app owns no ticker: the engine draws
-// frames while the transcript runs and goes idle once the answer settles.
+// App is the application component. The transcript clock lives in a store the
+// timeline worker advances, so the engine redraws the transcript while it runs
+// and goes idle once the answer settles.
 type App struct {
 	theme *ranch.Store[int]
 	// run bumps when r replays the transcript, so the frame rebuilds with the
@@ -114,12 +115,69 @@ type App struct {
 	run    *ranch.Store[int]
 	follow *components.Follower
 	start  *ranch.Store[time.Time]
-	names  []string
-	inline bool
+	// ms is the transcript clock the view reads. The timeline worker advances
+	// it while the transcript runs so the engine redraws each frame.
+	ms       *ranch.Store[int]
+	ctx      context.Context
+	cancel   context.CancelFunc
+	timeline context.CancelFunc
+	names    []string
+	inline   bool
 }
 
 // OnMount starts the transcript when the application mounts.
-func (app *App) OnMount() { app.start.Set(time.Now()) }
+func (app *App) OnMount() {
+	app.ctx, app.cancel = context.WithCancel(context.Background())
+	app.start.Set(time.Now())
+	app.startTimeline()
+}
+
+// OnUnmount stops the timeline worker and cancels the worker context.
+func (app *App) OnUnmount() {
+	app.stopTimeline()
+	if app.cancel != nil {
+		app.cancel()
+		app.cancel = nil
+	}
+}
+
+// startTimeline runs the transcript on a worker that advances the clock store
+// the view reads. It writes the store once per frame and stops when the
+// transcript finishes, so the loop goes idle once the answer settles.
+func (app *App) startTimeline() {
+	app.stopTimeline()
+	root := app.ctx
+	if root == nil {
+		root = context.Background()
+	}
+	ctx, cancel := context.WithCancel(root)
+	app.timeline = cancel
+	app.ms.Set(0)
+	ranch.Go(func() {
+		ticker := time.NewTicker(frameTick)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ms := int(time.Since(app.start.Get()) / time.Millisecond)
+				app.ms.Set(ms)
+				if ms >= tickEnd*frameTickMs {
+					return
+				}
+			}
+		}
+	})
+}
+
+// stopTimeline cancels the timeline worker if it is running.
+func (app *App) stopTimeline() {
+	if app.timeline != nil {
+		app.timeline()
+		app.timeline = nil
+	}
+}
 
 // OnKey implements ranch.KeyHandler.
 func (app *App) OnKey(key ranch.Key) bool {
@@ -134,6 +192,7 @@ func (app *App) OnKey(key ranch.Key) bool {
 		app.start.Set(time.Now())
 		app.follow.Pin()
 		app.run.Update(func(run *int) { *run++ })
+		app.startTimeline()
 	case ranch.KeyQ, ranch.KeyEsc:
 		ranch.Quit()
 	default:
@@ -152,14 +211,9 @@ func (app *App) Render() ranch.Element {
 	stream := colors.StreamStyle()
 	themeName := theme.Name()
 	size := ranch.TerminalSize()
-	return &components.Tick{
-		Start:   app.start.Get(),
-		UntilMs: tickEnd * frameTickMs,
-		Build: func(tMs int) ranch.Element {
-			tick := min(tMs/frameTickMs, tickEnd)
-			return app.transcript(themeName, colors, stream, themeIndex, transition, tick, tMs, size)
-		},
-	}
+	tMs := ranch.Use(app.ms, func(ms *int) int { return *ms })
+	tick := min(tMs/frameTickMs, tickEnd)
+	return app.transcript(themeName, colors, stream, themeIndex, transition, tick, tMs, size)
 }
 
 // transcript builds the transcript at tick, with tMs milliseconds since the
@@ -415,7 +469,7 @@ func playhead(tick int) string {
 
 // newApp builds the app and the MaterialKit provider around it.
 func newApp() (ranch.Component, *App, error) {
-	app := &App{theme: ranch.NewStore(0), run: ranch.NewStore(0), follow: components.NewFollower(ranch.NewStore(0)), start: ranch.NewStore(time.Now())}
+	app := &App{theme: ranch.NewStore(0), run: ranch.NewStore(0), follow: components.NewFollower(ranch.NewStore(0)), start: ranch.NewStore(time.Now()), ms: ranch.NewStore(0)}
 	provider, err := uikit.MaterialKit(app, uikit.Options{
 		Themes:               themes.All(),
 		DefaultTheme:         "default",

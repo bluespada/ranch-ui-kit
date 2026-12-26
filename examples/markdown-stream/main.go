@@ -5,9 +5,9 @@
 // in or glitch. Tables and diagrams are fixed structure and draw without the
 // effect.
 //
-// The stream runs on ranch's frame clock through components.Tick, so the
-// application starts no timer: the engine draws frames while the stream runs
-// and goes idle once the document settles. Press space to cycle the stream
+// A timeline worker advances the stream clock store while the document
+// streams and stops once it settles, so the engine redraws the growing view
+// and then goes idle. Press space to cycle the stream
 // speed, tab to cycle the animation style, t to cycle the theme, r to restart
 // the stream, and q or Esc to quit. The stream holds the finished document
 // until r restarts it. Pass -inline to draw inline instead of on the alternate
@@ -15,9 +15,11 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluespada/ranch"
@@ -75,9 +77,9 @@ var speeds = []int{45, 450, 1500}
 // effects are the animation styles the tab key cycles.
 var effects = []components.Effect{components.Opacity, components.Glitch}
 
-// App is the application component. The stream runs on ranch's frame clock
-// through components.Tick, so the app owns no ticker: the engine draws frames
-// while the tick is active and goes idle when the document settles.
+// App is the application component. A timeline worker advances the stream
+// clock store the view reads while the document streams and stops once it
+// settles, so the engine redraws the growing view and then goes idle.
 type App struct {
 	speed  *ranch.Store[int]
 	effect *ranch.Store[int]
@@ -87,9 +89,17 @@ type App struct {
 	run    *ranch.Store[int]
 	scroll *ranch.Store[int]
 	start  *ranch.Store[time.Time]
-	names  []string
-	doc    components.Markdown
-	inline bool
+	// ms is the stream clock the view reads.
+	ms *ranch.Store[int]
+	// duration is how long the stream lasts at the current speed, written by
+	// Render and read by the worker so the two never share render state.
+	duration atomic.Int64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	timeline context.CancelFunc
+	names    []string
+	doc      components.Markdown
+	inline   bool
 }
 
 // NewApp returns the application at the slowest speed with the opacity
@@ -102,13 +112,65 @@ func NewApp() *App {
 		run:    ranch.NewStore(0),
 		scroll: ranch.NewStore(0),
 		start:  ranch.NewStore(time.Now()),
+		ms:     ranch.NewStore(0),
 	}
 	app.doc.Content = document
 	return app
 }
 
 // OnMount starts the stream when the application mounts.
-func (app *App) OnMount() { app.start.Set(time.Now()) }
+func (app *App) OnMount() {
+	app.ctx, app.cancel = context.WithCancel(context.Background())
+	app.start.Set(time.Now())
+	app.startTimeline()
+}
+
+// OnUnmount stops the timeline worker and cancels the worker context.
+func (app *App) OnUnmount() {
+	app.stopTimeline()
+	if app.cancel != nil {
+		app.cancel()
+		app.cancel = nil
+	}
+}
+
+// startTimeline runs the stream on a worker that advances the clock store the
+// view reads. It writes the store once per frame until the stream reaches the
+// current speed's duration, so the loop goes idle once the document settles.
+func (app *App) startTimeline() {
+	app.stopTimeline()
+	root := app.ctx
+	if root == nil {
+		root = context.Background()
+	}
+	ctx, cancel := context.WithCancel(root)
+	app.timeline = cancel
+	app.ms.Set(0)
+	ranch.Go(func() {
+		ticker := time.NewTicker(33 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ms := int(time.Since(app.start.Get()) / time.Millisecond)
+				app.ms.Set(ms)
+				if ms >= int(app.duration.Load()) {
+					return
+				}
+			}
+		}
+	})
+}
+
+// stopTimeline cancels the timeline worker if it is running.
+func (app *App) stopTimeline() {
+	if app.timeline != nil {
+		app.timeline()
+		app.timeline = nil
+	}
+}
 
 // OnKey implements ranch.KeyHandler.
 func (app *App) OnKey(key ranch.Key) bool {
@@ -127,6 +189,7 @@ func (app *App) OnKey(key ranch.Key) bool {
 		app.start.Set(time.Now())
 		app.scroll.Set(0)
 		app.run.Update(func(run *int) { *run++ })
+		app.startTimeline()
 	case ranch.KeyQ, ranch.KeyEsc:
 		ranch.Quit()
 	default:
@@ -147,6 +210,8 @@ func (app *App) Render() ranch.Element {
 	md.Style = colors.MarkdownStyle()
 	md.Effect = effects[effectIndex]
 	speed := speeds[index]
+	tMs := ranch.Use(app.ms, func(ms *int) int { return *ms })
+	app.duration.Store(int64(md.StreamMs(speed)))
 	// The frame is parsed into elements at the width they are laid out in: the
 	// terminal minus the column padding (left 2 + right 2).
 	width := max(ranch.TerminalSize().Width-4, 1)
@@ -164,11 +229,7 @@ func (app *App) Render() ranch.Element {
 		Children: []ranch.Element{
 			ranch.ScrollView{
 				Offset: app.scroll,
-				Child: &components.Tick{
-					Start:   app.start.Get(),
-					UntilMs: md.StreamMs(speed),
-					Build:   func(tMs int) ranch.Element { return md.Frame(width, tMs, speed) },
-				},
+				Child:  md.Frame(width, tMs, speed),
 			},
 		},
 	}
