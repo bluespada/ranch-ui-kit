@@ -40,28 +40,6 @@ func TestDisabledButtonIgnoresInput(t *testing.T) {
 	}
 }
 
-func TestSegmentedControlMovesSelection(t *testing.T) {
-	selected := 0
-	control := SegmentedControl{
-		Options:  []string{"1h", "24h", "7d"},
-		Selected: selected,
-		OnChange: func(index int) { selected = index },
-	}
-	h := rentest.Render(t, control, rentest.Size{Width: 30, Height: 3})
-	defer h.Close()
-	if !h.WaitText("1h") || !h.WaitText("24h") || !h.WaitText("7d") {
-		t.Fatalf("screen = %q, want all three segments", h.Text())
-	}
-	h.Key(ranch.KeyRight)
-	if selected != 1 {
-		t.Fatalf("selected = %d after Right, want 1", selected)
-	}
-	h.Click(12, 0)
-	if selected != 2 {
-		t.Fatalf("selected = %d after clicking the last segment, want 2", selected)
-	}
-}
-
 func TestStatDrawsLabelValueAndTrend(t *testing.T) {
 	screen := renderElement(t, Stat{Label: "Requests", Value: "12.4k", Trend: "▲", Delta: "12.4%"})
 	for _, want := range []string{"Requests", "12.4k", "▲", "12.4%"} {

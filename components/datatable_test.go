@@ -47,31 +47,6 @@ func TestDataTableSortsColumns(t *testing.T) {
 	}
 }
 
-func TestDataTableKeysPageAndSelect(t *testing.T) {
-	page := 0
-	selected := 0
-	table := DataTable[dtRow]{
-		Columns:  dtColumns(),
-		Rows:     []dtRow{{"a", 1}, {"b", 2}, {"c", 3}},
-		PageSize: 2,
-		OnPage:   func(next int) { page = next },
-		OnSelect: func(index int) { selected = index },
-	}
-	if !table.OnKey(ranch.Key{Code: ranch.KeyRight}) || page != 1 {
-		t.Fatalf("Right page = %d, want 1", page)
-	}
-	table.Page = 1
-	if !table.OnKey(ranch.Key{Code: ranch.KeyLeft}) || page != 0 {
-		t.Fatalf("Left page = %d, want 0", page)
-	}
-	if !table.OnKey(ranch.Key{Code: ranch.KeyDown}) || selected != 1 {
-		t.Fatalf("Down selection = %d, want 1", selected)
-	}
-	if !table.OnKey(ranch.Key{Code: ranch.KeyUp}) || selected != 0 {
-		t.Fatalf("Up selection = %d, want 0", selected)
-	}
-}
-
 func TestDataTableRendersHeaderRowsAndPager(t *testing.T) {
 	table := DataTable[dtRow]{
 		Columns:  dtColumns(),

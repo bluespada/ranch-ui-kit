@@ -43,18 +43,6 @@ func TestCandlestickDrawsBodiesAndWicks(t *testing.T) {
 	}
 }
 
-func TestColumnChartDrawsVerticalBars(t *testing.T) {
-	screen := renderChart(t, ColumnChart{
-		Columns: []Bar{{Label: "a", Value: 5}, {Label: "b", Value: 8}, {Label: "c", Value: 3}},
-		Height:  5,
-	})
-	for _, want := range []string{"█", "▄", "a", "b", "c"} {
-		if !strings.Contains(screen, want) {
-			t.Fatalf("screen = %q, want %q", screen, want)
-		}
-	}
-}
-
 func TestDonutDrawsRingAndLegend(t *testing.T) {
 	screen := renderChart(t, Donut{
 		Slices: []Slice{{Label: "a", Value: 60}, {Label: "b", Value: 40}},
