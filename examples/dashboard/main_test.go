@@ -64,7 +64,7 @@ func TestDashboardPagesAndNavigation(t *testing.T) {
 }
 
 func TestDashboardIssueDialogAndResolve(t *testing.T) {
-	h, _ := signIn(t)
+	h, app := signIn(t)
 	if !h.WaitText("WEB-7K2") {
 		t.Fatalf("screen = %q, want the issues table", h.Text())
 	}
@@ -81,7 +81,15 @@ func TestDashboardIssueDialogAndResolve(t *testing.T) {
 	if !strings.Contains(h.Text(), "WEB-4A9") {
 		t.Fatalf("screen = %q, want the selected issue in the dialog", h.Text())
 	}
+	before := h.Frames()
 	h.Key(ranch.KeyRight)
+	// Wait for the choice and the frame that repaints the dialog with it, so
+	// the Enter key cannot land on the previous selection under load.
+	if !h.WaitFor(func() bool {
+		return app.state.Get().Choice == 1 && h.Frames() > before
+	}) {
+		t.Fatalf("choice did not move after Right; screen = %q", h.Text())
+	}
 	h.Key(ranch.KeyEnter)
 	if !h.WaitText("Marked resolved: WEB-4A9") {
 		t.Fatalf("screen = %q, want the resolve toast", h.Text())

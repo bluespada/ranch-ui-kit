@@ -129,7 +129,7 @@ func (d *dashboard) refresh() {
 		s.Refreshed++
 		count = s.Refreshed
 	})
-	d.app.toast(fmt.Sprintf("Refreshed %d time(s)", count), "↻", d.app.colors.Info, 0)
+	d.app.toast(fmt.Sprintf("Refreshed %d time(s)", count), "↻", d.app.colors().Info, 0)
 }
 
 // cycleTheme moves to the next theme and hands it to MaterialKit.
@@ -137,13 +137,14 @@ func (d *dashboard) cycleTheme() {
 	d.app.theme.Update(func(index *int) { *index = (*index + 1) % len(d.app.names) })
 	name := d.app.names[d.app.theme.Get()]
 	uikit.SetTheme(name)
-	d.app.toast("Theme: "+name, "●", d.app.colors.Info, 2*time.Second)
+	d.app.toasts.Style = d.app.colors().StreamStyle()
+	d.app.toast("Theme: "+name, "●", d.app.colors().Info, 2*time.Second)
 }
 
 // openIssueDialog opens the detail dialog for the selected issue.
 func (d *dashboard) openIssueDialog() {
 	state := d.app.state.Get()
-	colors := d.app.colors
+	colors := d.app.colors()
 	style := colors.StreamStyle()
 	table := components.DataTable[issue]{
 		Columns:    issueColumns(colors, style),
@@ -164,7 +165,7 @@ func (d *dashboard) openIssueDialog() {
 			resolve, _ := result.(bool)
 			d.app.update(func(s *State) { s.DialogOpen = false })
 			if resolve {
-				d.app.toast("Marked resolved: "+selected.ID, "✓", d.app.colors.Success, 0)
+				d.app.toast("Marked resolved: "+selected.ID, "✓", d.app.colors().Success, 0)
 			}
 		},
 	})
@@ -179,7 +180,7 @@ type issueDialog struct {
 
 // Render implements ranch.Component with the kit Dialog.
 func (i *issueDialog) Render() ranch.Element {
-	state := ranch.Use(i.app.state, func(state *State) State { return *state })
+	state := i.app.state.Use()
 	colors := uikit.UseColors()
 	return components.Dialog{
 		Title: i.issue.ID,
@@ -200,11 +201,9 @@ func (i *issueDialog) Render() ranch.Element {
 // header and content, the hint row, the dialog dim, and the toast overlay.
 func (d *dashboard) Render() ranch.Element {
 	d.focus.Use()
-	state := ranch.Use(d.app.state, func(s *State) State { return *s })
+	state := d.app.state.Use()
 	colors := uikit.UseColors()
 	style := colors.StreamStyle()
-	d.app.colors = colors
-	d.app.toasts.Style = style
 	size := ranch.TerminalSize()
 	pad := responsivePadding(size.Width)
 

@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -38,7 +39,7 @@ type State struct {
 	ShowPassword bool
 	Error        string
 	SigningIn    bool
-	SignInAt     time.Time
+	SignInAtMs   int64
 	Tab          int
 	Range        int
 	Selected     int
@@ -59,8 +60,34 @@ type App struct {
 	toasts *components.ToastProvider
 	focus  *ranch.Focus
 	names  []string
-	colors uikit.Colors
+	themes []uikit.Theme
+	ctx    context.Context
+	cancel context.CancelFunc
 	inline bool
+}
+
+// OnMount creates the context the sign-in worker derives from.
+func (app *App) OnMount() {
+	app.ctx, app.cancel = context.WithCancel(context.Background())
+}
+
+// OnUnmount stops any sign-in worker still waiting.
+func (app *App) OnUnmount() {
+	if app.cancel != nil {
+		app.cancel()
+		app.cancel = nil
+		app.ctx = nil
+	}
+}
+
+// colors reports the palette of the active theme without storing a copy in
+// component state.
+func (app *App) colors() uikit.Colors {
+	index := app.theme.Get()
+	if index < 0 || index >= len(app.themes) {
+		return uikit.Colors{}
+	}
+	return app.themes[index].Colors()
 }
 
 // OnKey implements ranch.KeyHandler: Enter signs in and q or Esc quits.
@@ -86,21 +113,15 @@ func (app *App) OnKey(key ranch.Key) bool {
 // renders on the frame clock; the clock stops once the dashboard is pushed.
 func (app *App) Render() ranch.Element {
 	app.focus.Use()
-	state := ranch.Use(app.state, func(s *State) State { return *s })
+	state := app.state.Use()
 	colors := uikit.UseColors()
-	app.colors = colors
 	size := ranch.TerminalSize()
 	if state.SigningIn {
-		start := state.SignInAt
+		start := time.UnixMilli(state.SignInAtMs)
 		return &components.Tick{
 			Start:   start,
 			UntilMs: signInMs + frameMs,
-			Build: func(tMs int) ranch.Element {
-				if tMs >= signInMs {
-					app.completeSignIn()
-				}
-				return app.loginView(state, colors, size)
-			},
+			Build:   func(int) ranch.Element { return app.loginView(state, colors, size) },
 		}
 	}
 	return app.loginView(state, colors, size)
@@ -119,7 +140,21 @@ func (app *App) signIn() {
 	app.update(func(s *State) {
 		s.Error = ""
 		s.SigningIn = true
-		s.SignInAt = time.Now()
+		s.SignInAtMs = time.Now().UnixMilli()
+	})
+	root := app.ctx
+	if root == nil {
+		root = context.Background()
+	}
+	ranch.Go(func() {
+		timer := time.NewTimer(signInMs * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-root.Done():
+			return
+		case <-timer.C:
+			app.completeSignIn()
+		}
 	})
 }
 
@@ -284,9 +319,11 @@ func newApp() (ranch.Component, *App, error) {
 	}
 	list := provider.Themes()
 	app.names = make([]string, len(list))
+	app.themes = list
 	for i, theme := range list {
 		app.names[i] = theme.Name()
 	}
+	app.toasts.Style = provider.Theme().Colors().StreamStyle()
 	return provider, app, nil
 }
 
