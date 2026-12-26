@@ -38,6 +38,11 @@ func TestFollowerPinResumesAtTheEnd(t *testing.T) {
 	offset := ranch.NewStore(0)
 	follower := NewFollower(offset)
 	follower.Follow(40, 10)
+	version := offset.Version()
+	follower.Follow(40, 10)
+	if offset.Version() != version {
+		t.Fatalf("steady Follow wrote the offset again, version %d -> %d", version, offset.Version())
+	}
 	offset.Set(5)
 	follower.Follow(40, 10)
 	follower.Pin()
