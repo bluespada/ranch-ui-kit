@@ -61,6 +61,7 @@ var BlulocoDarkScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#282C34",
 		uikit.ColorAccentHover:        "#4495F7",
 		uikit.ColorTextFaint:          "#545D6F",
+		uikit.ColorTextDim:            "#4B5363",
 		uikit.ColorTextInverse:        "#282C34",
 		uikit.ColorSyntaxComment:      "#636D83",
 		uikit.ColorSyntaxKeyword:      "#10B1FE",

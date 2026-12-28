@@ -167,6 +167,7 @@ func TestResolvedSchemeFillsNewTokensFromFallbacks(t *testing.T) {
 		{"accent-fg", colors.AccentFg},
 		{"accent-hover", colors.AccentHover},
 		{"text-faint", colors.TextFaint},
+		{"text-dim", colors.Dim},
 		{"text-inverse", colors.TextInverse},
 	} {
 		if _, _, _, ok := tc.got.RGB(); !ok {
@@ -189,6 +190,7 @@ func TestSchemeAcceptsNewTokensAsExplicitColors(t *testing.T) {
 			ColorScrollbarThumb: "#123456",
 			ColorToolSuccessBg:  "$success.400/18",
 			ColorTextInverse:    "#ABCDEF",
+			ColorTextDim:        "#123412",
 		},
 	})
 	colors := resolved.Colors()
@@ -197,6 +199,9 @@ func TestSchemeAcceptsNewTokensAsExplicitColors(t *testing.T) {
 	}
 	if got := colors.TextInverse; got != ranch.ColorHex("ABCDEF") {
 		t.Errorf("TextInverse = %v, want #ABCDEF", got)
+	}
+	if got := colors.Dim; got != ranch.ColorHex("123412") {
+		t.Errorf("Dim = %v, want #123412", got)
 	}
 	if _, _, _, ok := colors.SelectedBg.RGB(); !ok {
 		t.Error("SelectedBg did not resolve an explicit alpha reference")

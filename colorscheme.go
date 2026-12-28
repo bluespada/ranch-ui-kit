@@ -128,9 +128,11 @@ const (
 	// accent fill while hovered.
 	ColorAccentFg    = "accent-fg"
 	ColorAccentHover = "accent-hover"
-	// ColorTextFaint is text quieter than Muted and ColorTextInverse text that
-	// contrasts with the foreground.
+	// ColorTextFaint is text quieter than Muted, ColorTextDim text quieter
+	// than TextFaint, and ColorTextInverse text that contrasts with the
+	// foreground.
 	ColorTextFaint   = "text-faint"
+	ColorTextDim     = "text-dim"
 	ColorTextInverse = "text-inverse"
 )
 
@@ -362,6 +364,7 @@ func resolveRoles(tokens map[string]ranch.Color, colors Colors) Colors {
 	colors.AccentFg = pick(ColorAccentFg, colors.Background)
 	colors.AccentHover = pick(ColorAccentHover, blendColor(colors.Accent, colors.Foreground, 0.12))
 	colors.TextFaint = pick(ColorTextFaint, blendColor(colors.Muted, colors.Background, 0.25))
+	colors.Dim = pick(ColorTextDim, blendColor(colors.Muted, colors.Background, 0.40))
 	colors.TextInverse = pick(ColorTextInverse, colors.Background)
 	colors.Diff = DiffColors{
 		Added:               pick(ColorDiffAdded, colors.Success),
@@ -427,7 +430,7 @@ func resolveMarkdown(tokens map[string]ranch.Color, colors Colors) markdown.Pale
 		ImageText:       pick(ColorImageText, colors.Muted),
 		Text:            colors.Foreground,
 		Muted:           colors.Muted,
-		Dim:             pick(ColorDim, colors.Muted),
+		Dim:             pick(ColorDim, colors.Dim),
 		Syntax: markdown.SyntaxPalette{
 			Comment:     pick(ColorSyntaxComment, colors.Muted),
 			Keyword:     pick(ColorSyntaxKeyword, colors.Accent),

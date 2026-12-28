@@ -414,7 +414,7 @@ func toolMessage(colors uikit.Colors, spec toolSpec, tick int, stream components
 	var suffix ranch.Element
 	if done {
 		lines = append(lines, ranch.Text{
-			Style: ranch.TextStyle{Color: colors.Muted, Dim: true},
+			Style: ranch.TextStyle{Color: colors.Dim},
 			Child: "→ " + spec.result,
 		})
 		// done is padded to statusWidth so the status column matches the

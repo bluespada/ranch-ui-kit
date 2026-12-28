@@ -61,6 +61,7 @@ var KanagawaScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#1F1F28",
 		uikit.ColorAccentHover:        "#89A3D4",
 		uikit.ColorTextFaint:          "#5D5D59",
+		uikit.ColorTextDim:            "#51504F",
 		uikit.ColorTextInverse:        "#1F1F28",
 		uikit.ColorSyntaxComment:      "#727169",
 		uikit.ColorSyntaxKeyword:      "#957FB8",

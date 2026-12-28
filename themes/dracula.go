@@ -110,6 +110,7 @@ var DraculaScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#282A36",
 		uikit.ColorAccentHover:        "#C49FF8",
 		uikit.ColorTextFaint:          "#546089",
+		uikit.ColorTextDim:            "#4B5578",
 		uikit.ColorTextInverse:        "#282A36",
 		"overlay":                     "$primary.400/20",
 		uikit.ColorSyntaxComment:      "#6272A4",

@@ -73,6 +73,7 @@ func TestBuiltinThemesResolveWithFullPalettes(t *testing.T) {
 			{"accent-fg", colors.AccentFg},
 			{"accent-hover", colors.AccentHover},
 			{"text-faint", colors.TextFaint},
+			{"text-dim", colors.Dim},
 			{"text-inverse", colors.TextInverse},
 		} {
 			if _, _, _, ok := field.color.RGB(); !ok {

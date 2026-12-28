@@ -110,6 +110,7 @@ var CatppuccinLatteScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#EFF1F5",
 		uikit.ColorAccentHover:        "#2463E4",
 		uikit.ColorTextFaint:          "#999CAC",
+		uikit.ColorTextDim:            "#AAADBA",
 		uikit.ColorTextInverse:        "#EFF1F5",
 		"overlay":                     "$primary.400/20",
 		uikit.ColorSyntaxComment:      "#7C7F93",

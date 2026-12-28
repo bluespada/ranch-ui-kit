@@ -61,6 +61,7 @@ var GraphiteScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#1C1E22",
 		uikit.ColorAccentHover:        "#95B8D1",
 		uikit.ColorTextFaint:          "#666B75",
+		uikit.ColorTextDim:            "#575C64",
 		uikit.ColorTextInverse:        "#1C1E22",
 		uikit.ColorSyntaxComment:      "#7E8590",
 		uikit.ColorSyntaxKeyword:      "#BAABCB",

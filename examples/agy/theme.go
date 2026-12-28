@@ -17,6 +17,7 @@ func agyColors() uikit.Colors {
 		SurfaceAlt:   ranch.Palette(237),
 		Foreground:   ranch.Palette(7),
 		Muted:        ranch.Palette(8),
+		Dim:          ranch.Palette(8),
 		Accent:       ranch.Palette(12),
 		Secondary:    ranch.Palette(4),
 		Danger:       ranch.Palette(1),

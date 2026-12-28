@@ -61,6 +61,7 @@ var AuroraScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#23262E",
 		uikit.ColorAccentHover:        "#21D5A7",
 		uikit.ColorTextFaint:          "#444952",
+		uikit.ColorTextDim:            "#3D424B",
 		uikit.ColorTextInverse:        "#23262E",
 		uikit.ColorSyntaxComment:      "#4F545E",
 		uikit.ColorSyntaxKeyword:      "#EE5D43",

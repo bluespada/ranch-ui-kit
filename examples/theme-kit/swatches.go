@@ -20,6 +20,7 @@ func swatches(colors uikit.Colors) ranch.Element {
 		{"surface alt", colors.SurfaceAlt},
 		{"fg", colors.Foreground},
 		{"muted", colors.Muted},
+		{"dim", colors.Dim},
 		{"accent", colors.Accent},
 		{"secondary", colors.Secondary},
 		{"danger", colors.Danger},
@@ -42,7 +43,7 @@ func swatches(colors uikit.Colors) ranch.Element {
 			Children: []ranch.Element{
 				ranch.Text{Style: ranch.TextStyle{Color: entry.color}, Child: "██"},
 				ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: entry.name},
-				ranch.Text{Style: ranch.TextStyle{Color: colors.Muted, Dim: true}, Child: hexString(entry.color)},
+				ranch.Text{Style: ranch.TextStyle{Color: colors.Dim}, Child: hexString(entry.color)},
 			},
 		}
 	}

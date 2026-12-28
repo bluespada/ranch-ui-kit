@@ -110,6 +110,7 @@ var NordScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#2E3440",
 		uikit.ColorAccentHover:        "#94C6D4",
 		uikit.ColorTextFaint:          "#546076",
+		uikit.ColorTextDim:            "#4D576B",
 		uikit.ColorTextInverse:        "#2E3440",
 		"overlay":                     "$primary.400/20",
 		uikit.ColorSyntaxComment:      "#616E88",

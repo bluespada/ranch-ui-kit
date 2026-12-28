@@ -61,6 +61,7 @@ var OneDarkScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#282C34",
 		uikit.ColorAccentHover:        "#6AAFE9",
 		uikit.ColorTextFaint:          "#4F5561",
+		uikit.ColorTextDim:            "#474D58",
 		uikit.ColorTextInverse:        "#282C34",
 		uikit.ColorSyntaxComment:      "#5C6370",
 		uikit.ColorSyntaxKeyword:      "#C678DD",

@@ -110,6 +110,7 @@ var CatppuccinMochaScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#1E1E2E",
 		uikit.ColorAccentHover:        "#91B8F9",
 		uikit.ColorTextFaint:          "#595C70",
+		uikit.ColorTextDim:            "#4D4F63",
 		uikit.ColorTextInverse:        "#1E1E2E",
 		"overlay":                     "$primary.400/20",
 		uikit.ColorSyntaxComment:      "#6C7086",

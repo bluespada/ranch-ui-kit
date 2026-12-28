@@ -110,6 +110,7 @@ var GruvboxDarkScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#282828",
 		uikit.ColorAccentHover:        "#F8C13F",
 		uikit.ColorTextFaint:          "#786C61",
+		uikit.ColorTextDim:            "#685F56",
 		uikit.ColorTextInverse:        "#282828",
 		"overlay":                     "$primary.400/20",
 		uikit.ColorSyntaxComment:      "#928374",

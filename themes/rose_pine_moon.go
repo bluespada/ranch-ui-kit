@@ -62,6 +62,7 @@ var RosePineMoonScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#232136",
 		uikit.ColorAccentHover:        "#A4D1DB",
 		uikit.ColorTextFaint:          "#5B5872",
+		uikit.ColorTextDim:            "#504D66",
 		uikit.ColorTextInverse:        "#232136",
 		uikit.ColorSyntaxComment:      "#6E6A86",
 		uikit.ColorSyntaxKeyword:      "#3E8FB0",

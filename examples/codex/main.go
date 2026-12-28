@@ -853,7 +853,7 @@ func userCell(colors uikit.Colors, prompt string) ranch.Element {
 			ranch.Box{
 				Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
 				Children: []ranch.Element{
-					ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Bold: true, Dim: true}, Child: gutterUser},
+					ranch.Text{Style: ranch.TextStyle{Color: colors.Dim, Bold: true}, Child: gutterUser},
 					ranch.Box{
 						Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Grow: 1, Shrink: 1},
 						Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground}, Child: prompt}},
@@ -877,14 +877,14 @@ func endLine(colors uikit.Colors, text string) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Padding: ranch.Padding{Left: 2}},
 		Children: []ranch.Element{
-			ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Dim: true}, Child: text},
+			ranch.Text{Style: ranch.TextStyle{Color: colors.Dim}, Child: text},
 		},
 	}
 }
 
 // agentGutter is the dim bullet Codex draws in front of agent cells.
 func agentGutter(colors uikit.Colors) ranch.Element {
-	return ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Dim: true}, Child: gutterAgent}
+	return ranch.Text{Style: ranch.TextStyle{Color: colors.Dim}, Child: gutterAgent}
 }
 
 // workingCell draws the status row shown while a turn streams: a pulsing
@@ -1036,7 +1036,7 @@ func (app *App) composerView(s state, colors uikit.Colors) ranch.Element {
 	}}
 	if s.Draft == "" {
 		content = append(content, ranch.Text{
-			Style: ranch.TextStyle{Color: colors.Foreground, Dim: true},
+			Style: ranch.TextStyle{Color: colors.Dim},
 			Child: "Ask Codex to do anything",
 		})
 	}

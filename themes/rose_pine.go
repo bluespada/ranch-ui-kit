@@ -61,6 +61,7 @@ var RosePineScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#191724",
 		uikit.ColorAccentHover:        "#A4D1DB",
 		uikit.ColorTextFaint:          "#59556E",
+		uikit.ColorTextDim:            "#4C495F",
 		uikit.ColorTextInverse:        "#191724",
 		uikit.ColorSyntaxComment:      "#6E6A86",
 		uikit.ColorSyntaxKeyword:      "#31748F",

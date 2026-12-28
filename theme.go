@@ -74,9 +74,10 @@ type Colors struct {
 	// AccentFg is text on an accent fill and AccentHover the accent fill while
 	// hovered.
 	AccentFg, AccentHover ranch.Color
-	// TextFaint is text quieter than Muted and TextInverse text contrasting
-	// with Foreground.
+	// TextFaint is text quieter than Muted, Dim text quieter than TextFaint,
+	// and TextInverse text contrasting with Foreground.
 	TextFaint, TextInverse ranch.Color
+	Dim                    ranch.Color
 	// Diff is the code diff palette.
 	Diff DiffColors
 	// Markdown is the markdown and syntax highlighting palette.
@@ -258,6 +259,7 @@ func DefaultScheme() Scheme {
 			ColorBorderActive:      "$primary.400",
 			ColorGlitchA:           "$red.400",
 			ColorGlitchB:           "$cyan.400",
+			ColorTextDim:           "#3E4461",
 			"overlay":              "$primary.400/20",
 			ColorSyntaxComment:     "#565F89",
 			ColorSyntaxKeyword:     "#BB9AF7",

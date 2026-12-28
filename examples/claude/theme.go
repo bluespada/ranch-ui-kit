@@ -28,6 +28,7 @@ func claudeColors() uikit.Colors {
 		SurfaceAlt:   ranch.Palette(237),
 		Foreground:   text,
 		Muted:        muted,
+		Dim:          rule,
 		Accent:       logo,
 		Secondary:    permission,
 		Danger:       red,

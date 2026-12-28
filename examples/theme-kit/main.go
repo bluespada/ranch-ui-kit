@@ -86,7 +86,7 @@ func (app *App) Render() ranch.Element {
 			Children: []ranch.Element{
 				components.CardHeader{Title: "Palette", Meta: theme.Name(), Style: stream},
 				components.CardBody{Content: swatches(colors)},
-				components.CardFooter{Text: "space cycles themes", Meta: "18 colors", Style: stream},
+				components.CardFooter{Text: "space cycles themes", Meta: "20 colors", Style: stream},
 			},
 		},
 		components.Card{

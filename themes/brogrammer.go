@@ -61,6 +61,7 @@ var BrogrammerScheme = uikit.Scheme{
 		uikit.ColorAccentFg:           "#131313",
 		uikit.ColorAccentHover:        "#3F8ED4",
 		uikit.ColorTextFaint:          "#555A65",
+		uikit.ColorTextDim:            "#484C54",
 		uikit.ColorTextInverse:        "#131313",
 		uikit.ColorSyntaxComment:      "#6B7280",
 		uikit.ColorSyntaxKeyword:      "#5350B9",
