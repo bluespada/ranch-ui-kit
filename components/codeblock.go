@@ -79,9 +79,9 @@ func (c CodeBlock) render(width int) ranch.Element {
 	}
 	var state renderState
 	doc := renderDoc(&state, req)
-	lines := make([]ranch.Element, len(doc.cells))
-	for i, line := range doc.cells {
-		lines[i] = ranch.Spans{Lines: [][]ranch.Span{spansOf(line)}}
+	lines := make([]ranch.Element, len(doc.spans))
+	for i, line := range doc.spans {
+		lines[i] = ranch.Spans{Lines: [][]ranch.Span{line}}
 	}
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},

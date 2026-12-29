@@ -76,6 +76,9 @@ type Markdown struct {
 	sync renderState
 	// pending reports whether a worker is running to render the latest request.
 	pending atomic.Bool
+	// drained reports that the last displayed doc had settled, so the next
+	// content render may drop the renderer's incremental state afterwards.
+	drained atomic.Bool
 	// stream queues chunks pushed by native token streaming. Push appends from
 	// any goroutine; the worker drains them into the reused renderer's Push, so
 	// a token never rebuilds a full content string.
@@ -129,17 +132,26 @@ type renderRequest struct {
 	// streamVer is the chunk-queue version when the source streams natively
 	// through Push. Zero means the whole Content string is the source.
 	streamVer uint64
+	// drop asks the renderer to release its incremental document state after
+	// this render, because the displayed document had already settled.
+	drop bool
 }
 
 // frameCache is the render goroutine's reusable frame storage, so a steady
 // frame allocates nothing.
 type frameCache struct {
-	visible [][]styledRune
-	lines   [][]styledRune
-	// settled holds the settled cells of a line once its stream window has
+	visible [][]ranch.Span
+	// lines is the transformed cell scratch of each partially animated line,
+	// indexed by line, reused across frames.
+	lines [][]styledRune
+	// src holds lazily flattened source cells per line, only for lines whose
+	// stream effect has to transform runes; settled lines stay spans.
+	src    [][]styledRune
+	srcDoc *markdownDoc
+	// settled holds the settled spans of a line once its stream window has
 	// passed, so a steady frame stops transforming cells that already arrived.
 	settledDoc   *markdownDoc
-	settled      [][]styledRune
+	settled      [][]ranch.Span
 	settledReady []bool
 	// elemDoc is the snapshot the cached element trees belong to, so a steady
 	// frame returns the same tree instead of rebuilding its lines.
@@ -174,7 +186,8 @@ func (m *Markdown) settledAt(doc *markdownDoc, tMs float64, speed int) bool {
 	return tMs >= m.streamAt(tMs, speed, doc.totalAnim).streamEndMs()
 }
 
-// resetElements drops the cached element trees when doc changed.
+// resetElements drops the cached element trees when doc changed, along with the
+// per-doc scratch that would otherwise keep the previous snapshot alive.
 func (m *Markdown) resetElements(doc *markdownDoc) {
 	if m.cache.elemDoc == doc {
 		return
@@ -182,6 +195,27 @@ func (m *Markdown) resetElements(doc *markdownDoc) {
 	m.cache.elemDoc = doc
 	m.cache.staticElem = nil
 	m.cache.steadyElem = nil
+	if m.cache.settledDoc != doc {
+		m.cache.settledDoc = nil
+		clear(m.cache.settled)
+		m.cache.settled = nil
+		m.cache.settledReady = nil
+	}
+	if m.cache.srcDoc != doc {
+		m.cache.srcDoc = nil
+		for i := range m.cache.src {
+			m.cache.src[i] = nil
+		}
+		m.cache.src = nil
+	}
+	for i := range m.cache.visible {
+		m.cache.visible[i] = nil
+	}
+	m.cache.visible = m.cache.visible[:0]
+	if len(m.cache.lines) > len(doc.spans) {
+		clear(m.cache.lines[len(doc.spans):])
+		m.cache.lines = m.cache.lines[:len(doc.spans)]
+	}
 }
 
 // mermaidMode returns the configured mermaid mode or the default one.
@@ -269,6 +303,7 @@ func (m *Markdown) ensure(width int) *markdownDoc {
 	// goroutine wakes the loop to schedule the worker.
 	m.stream.Use()
 	req := renderRequest{content: m.Content, style: m.Style, mermaid: m.mermaidMode(), width: width, streamVer: m.stream.Version()}
+	req.drop = m.drained.Swap(false)
 	if req == m.lastReq {
 		return cur
 	}
@@ -316,7 +351,11 @@ func configureRenderer(state *renderState, req renderRequest) {
 // the renderer when the mermaid mode is unchanged.
 func renderDoc(state *renderState, req renderRequest) markdownDoc {
 	configureRenderer(state, req)
-	return buildDoc(state.r.RenderOutput(req.content, req.width))
+	doc := buildDoc(state.r.RenderOutput(req.content, req.width))
+	if req.drop {
+		state.r.Reset()
+	}
+	return doc
 }
 
 // streamDoc drains the queued token chunks into the reused renderer and returns
@@ -376,10 +415,11 @@ func (m *Markdown) Static(width int) ranch.Element {
 		return m.empty()
 	}
 	m.resetElements(doc)
+	m.drained.Store(true)
 	if m.cache.staticElem != nil {
 		return m.cache.staticElem
 	}
-	m.cache.staticElem = m.lines(doc.cells)
+	m.cache.staticElem = m.lines(doc.spans)
 	return m.cache.staticElem
 }
 
@@ -395,13 +435,14 @@ func (m *Markdown) Frame(width, tMs, speed int) ranch.Element {
 	}
 	m.resetElements(doc)
 	if m.settledAt(doc, float64(tMs), speed) {
+		m.drained.Store(true)
 		if m.cache.steadyElem != nil {
 			return m.cache.steadyElem
 		}
-		m.cache.steadyElem = m.lines(m.visibleCellsAt(doc, float64(tMs), speed))
+		m.cache.steadyElem = m.lines(m.visibleLinesAt(doc, float64(tMs), speed))
 		return m.cache.steadyElem
 	}
-	return m.lines(m.visibleCellsAt(doc, float64(tMs), speed))
+	return m.lines(m.visibleLinesAt(doc, float64(tMs), speed))
 }
 
 // Live returns the document at width for a live stream: every received rune
@@ -415,13 +456,14 @@ func (m *Markdown) Live(width, sinceMs, speed int) ranch.Element {
 	m.resetElements(doc)
 	at := float64(m.liveMs(doc, sinceMs, speed))
 	if m.settledAt(doc, at, speed) {
+		m.drained.Store(true)
 		if m.cache.steadyElem != nil {
 			return m.cache.steadyElem
 		}
-		m.cache.steadyElem = m.lines(m.visibleCellsAt(doc, at, speed))
+		m.cache.steadyElem = m.lines(m.visibleLinesAt(doc, at, speed))
 		return m.cache.steadyElem
 	}
-	return m.lines(m.visibleCellsAt(doc, at, speed))
+	return m.lines(m.visibleLinesAt(doc, at, speed))
 }
 
 // empty returns the placeholder drawn before the worker publishes its first
@@ -439,11 +481,11 @@ func (m *Markdown) liveMs(doc *markdownDoc, sinceMs, speed int) int {
 	return max((doc.totalAnim-1)*1000/speed+max(sinceMs, 0), 0)
 }
 
-// lines returns styled cell lines as a column of ranch spans.
-func (m *Markdown) lines(lines [][]styledRune) ranch.Element {
+// lines returns span lines as a column of ranch spans.
+func (m *Markdown) lines(lines [][]ranch.Span) ranch.Element {
 	children := make([]ranch.Element, 0, len(lines))
 	for _, line := range lines {
-		children = append(children, ranch.Spans{Lines: [][]ranch.Span{spansOf(line)}})
+		children = append(children, ranch.Spans{Lines: [][]ranch.Span{line}})
 	}
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
@@ -462,14 +504,15 @@ func (m *Markdown) textStyle() TextStyle {
 	}
 }
 
-// visibleCellsAt returns the rendered lines visible after tMs of the stream at
-// speed, in runes per second. Only text runes stream: a line appears when the
-// stream reaches it, its component cells (table borders, bullets, bars,
-// diagrams) draw whole, and its text runes reveal one by one, fading or
-// glitching only in text lines (never in fixed structure).
-func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]styledRune {
+// visibleLinesAt returns the rendered span lines visible after tMs of the
+// stream at speed, in runes per second. Only text runes stream: a line appears
+// when the stream reaches it, its component cells (table borders, bullets,
+// bars, diagrams) draw whole, and its text runes reveal one by one, fading or
+// glitching only in text lines (never in fixed structure). Lines that are not
+// transforming reuse the snapshot spans untouched.
+func (m *Markdown) visibleLinesAt(doc *markdownDoc, tMs float64, speed int) [][]ranch.Span {
 	if doc.totalAnim == 0 {
-		return doc.cells
+		return doc.spans
 	}
 	st := m.streamAt(tMs, speed, doc.totalAnim)
 	shown := min(st.shown(), doc.totalAnim)
@@ -477,7 +520,7 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 		return nil
 	}
 	out := m.cache.visible[:0]
-	for i, line := range doc.cells {
+	for i, spans := range doc.spans {
 		start := doc.textStart[i]
 		count := doc.textCount[i]
 		if count == 0 {
@@ -486,7 +529,7 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 			if start > shown {
 				break
 			}
-			out = append(out, line)
+			out = append(out, spans)
 			continue
 		}
 		vis := shown - start
@@ -497,26 +540,28 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 		animated := !doc.isStatic(i)
 		if vis == count {
 			if !animated {
-				out = append(out, line)
+				out = append(out, spans)
 				continue
 			}
 			if st.tMs >= st.arrivalMs(start+count-1)+st.windowMs() {
-				out = append(out, m.settledCells(doc, i, st, start))
+				out = append(out, m.settledSpans(doc, i, st, start))
 				continue
 			}
 		}
+		src := m.sourceCells(doc, i)
 		var cells []styledRune
 		if i < len(m.cache.lines) {
 			cells = m.cache.lines[i]
 		}
-		if cap(cells) < len(line) {
-			cells = make([]styledRune, len(line))
+		if cap(cells) < len(src) {
+			cells = make([]styledRune, len(src))
 		} else {
-			cells = cells[:len(line)]
+			cells = cells[:len(src)]
 		}
+		mask := doc.textMask[i]
 		ti := 0
-		for k, cell := range line {
-			if !doc.textMask[i][k] {
+		for k, cell := range src {
+			if mask[k>>6]&(1<<(k&63)) == 0 {
 				cells[k] = cell
 				continue
 			}
@@ -530,7 +575,7 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 			cells[k] = cell
 			ti++
 		}
-		out = append(out, cells)
+		out = append(out, spansOf(cells))
 		for len(m.cache.lines) <= i {
 			m.cache.lines = append(m.cache.lines, nil)
 		}
@@ -543,33 +588,52 @@ func (m *Markdown) visibleCellsAt(doc *markdownDoc, tMs float64, speed int) [][]
 	return out
 }
 
-// settledCells returns the fully arrived, fully settled cells of line i. It
+// sourceCells returns the flattened source cells of line i, decoded once per
+// snapshot only when the stream effect has to transform the line.
+func (m *Markdown) sourceCells(doc *markdownDoc, i int) []styledRune {
+	if m.cache.srcDoc != doc {
+		m.cache.srcDoc = doc
+		m.cache.src = make([][]styledRune, len(doc.spans))
+	}
+	if cells := m.cache.src[i]; cells != nil {
+		return cells
+	}
+	cells := cellsOf(doc.spans[i])
+	if cells == nil {
+		cells = []styledRune{}
+	}
+	m.cache.src[i] = cells
+	return cells
+}
+
+// settledSpans returns the fully arrived, fully settled spans of line i. It
 // caches the result per snapshot, so later frames reuse the line instead of
-// transforming every cell again.
-func (m *Markdown) settledCells(doc *markdownDoc, i int, st stream, start int) []styledRune {
+// transforming every rune again.
+func (m *Markdown) settledSpans(doc *markdownDoc, i int, st stream, start int) []ranch.Span {
 	if m.cache.settledDoc != doc {
 		m.cache.settledDoc = doc
-		m.cache.settled = make([][]styledRune, len(doc.cells))
-		m.cache.settledReady = make([]bool, len(doc.cells))
+		m.cache.settled = make([][]ranch.Span, len(doc.spans))
+		m.cache.settledReady = make([]bool, len(doc.spans))
 	}
 	if m.cache.settledReady[i] {
 		return m.cache.settled[i]
 	}
-	line := doc.cells[i]
-	cells := make([]styledRune, len(line))
+	src := m.sourceCells(doc, i)
+	cells := make([]styledRune, len(src))
 	settled := st
 	settled.tMs = st.streamEndMs()
+	mask := doc.textMask[i]
 	ti := 0
-	for k, cell := range line {
-		if doc.textMask[i][k] {
+	for k, cell := range src {
+		if mask[k>>6]&(1<<(k&63)) != 0 {
 			cell = m.effectCell(settled, start+ti, cell)
 			ti++
 		}
 		cells[k] = cell
 	}
-	m.cache.settled[i] = cells
+	m.cache.settled[i] = spansOf(cells)
 	m.cache.settledReady[i] = true
-	return cells
+	return m.cache.settled[i]
 }
 
 // effectCell applies the shared stream effect to rune j, keeping the rune's
@@ -583,54 +647,74 @@ func (m *Markdown) effectCell(st stream, j int, cell styledRune) styledRune {
 	return cell
 }
 
-// markdownDoc is one render of a document at one width: the styled cells plus
-// the per-line tables the stream reads.
+// markdownDoc is one render of a document at one width: the rendered span
+// lines plus the per-line tables the stream reads. Cells are decoded only for
+// lines the stream effect transforms, so a settled document stays spans.
 type markdownDoc struct {
-	cells  [][]styledRune
+	spans  [][]ranch.Span
 	static []bool
-	// textMask marks the text runes of each line: everything that is not a
-	// component (border, bullet, bar, block, arrow) and not decoration.
-	textMask [][]bool
+	// textMask marks the text runes of each line as a bitset: everything that
+	// is not a component (border, bullet, bar, block, arrow) and not decoration.
+	textMask [][]uint64
 	// textStart and textCount give, per line, the text-rune index the line
 	// starts at and how many text runes it holds. Only text takes stream time.
 	textStart []int
 	textCount []int
 	totalAnim int
-	size      ranch.Size
 }
 
-// buildDoc converts one render into the styled cells plus the per-line tables
-// the stream reads. It runs on the parse worker, never on the render goroutine.
+// buildDoc converts one render into the span lines plus the per-line tables the
+// stream reads. It runs on the parse worker, never on the render goroutine. The
+// outer slices are copied because the renderer reuses its scratch slices.
 func buildDoc(out markdown.Output) markdownDoc {
-	lines := out.Spans
+	n := len(out.Spans)
 	doc := markdownDoc{
-		cells:     make([][]styledRune, len(lines)),
-		static:    out.Static,
-		textMask:  make([][]bool, len(lines)),
-		textStart: make([]int, len(lines)),
-		textCount: make([]int, len(lines)),
+		spans:     append([][]ranch.Span(nil), out.Spans...),
+		static:    append([]bool(nil), out.Static...),
+		textMask:  make([][]uint64, n),
+		textStart: make([]int, n),
+		textCount: make([]int, n),
 	}
 	text := 0
-	for i, line := range lines {
-		doc.cells[i] = cellsOf(line)
+	for i, spans := range doc.spans {
 		decor := 0
 		if i < len(out.Decor) {
-			decor = decorRunes(doc.cells[i], out.Decor[i])
+			decor = out.Decor[i]
 		}
-		doc.textMask[i] = make([]bool, len(doc.cells[i]))
 		doc.textStart[i] = text
-		for k, cell := range doc.cells[i] {
-			if k < decor || isComponentRune(cell.r) {
-				continue
-			}
-			doc.textMask[i][k] = true
-			doc.textCount[i]++
-		}
+		doc.textMask[i], doc.textCount[i] = lineTextMask(spans, decor)
 		text += doc.textCount[i]
 	}
 	doc.totalAnim = text
-	doc.size = cellsSize(doc.cells)
 	return doc
+}
+
+// lineTextMask builds the text-rune bitset of one span line and reports how
+// many text runes it holds. The leading decorCells cells and component runes
+// are not text.
+func lineTextMask(spans []ranch.Span, decorCells int) ([]uint64, int) {
+	runes := 0
+	for _, span := range spans {
+		runes += utf8.RuneCountInString(span.Text)
+	}
+	mask := make([]uint64, (runes+63)/64)
+	text := 0
+	at, width := 0, 0
+	for _, span := range spans {
+		for _, r := range span.Text {
+			if decorCells > 0 && width < decorCells {
+				width += ranch.RuneWidth(r)
+				at++
+				continue
+			}
+			if !isComponentRune(r) {
+				mask[at>>6] |= 1 << (at & 63)
+				text++
+			}
+			at++
+		}
+	}
+	return mask, text
 }
 
 // isComponentRune reports whether r draws a component rather than text: box
@@ -656,28 +740,4 @@ func isComponentRune(r rune) bool {
 // (a table or a diagram) that the stream effect leaves alone.
 func (d markdownDoc) isStatic(index int) bool {
 	return index >= 0 && index < len(d.static) && d.static[index]
-}
-
-// decorRunes reports how many leading runes of line cover decorCells cells.
-func decorRunes(line []styledRune, decorCells int) int {
-	if decorCells <= 0 {
-		return 0
-	}
-	w := 0
-	for i, cell := range line {
-		if w >= decorCells {
-			return i
-		}
-		w += ranch.RuneWidth(cell.r)
-	}
-	return len(line)
-}
-
-// cellsSize reports the size of styled cell lines.
-func cellsSize(lines [][]styledRune) ranch.Size {
-	size := ranch.Size{Height: len(lines)}
-	for _, line := range lines {
-		size.Width = max(size.Width, lineWidth(line))
-	}
-	return size
 }

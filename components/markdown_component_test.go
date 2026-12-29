@@ -117,7 +117,7 @@ func TestMarkdownEffectSkipsFixedStructure(t *testing.T) {
 	rendered := doc.ensure(40)
 	var checked bool
 	for tMs := 0; tMs < 20*DefaultFrameMs; tMs += DefaultFrameMs {
-		lines := doc.visibleCellsAt(rendered, float64(tMs), 45)
+		lines := doc.visibleLinesAt(rendered, float64(tMs), 45)
 		if len(lines) == 0 {
 			continue
 		}
@@ -125,9 +125,13 @@ func TestMarkdownEffectSkipsFixedStructure(t *testing.T) {
 			if !rendered.isStatic(i) {
 				continue
 			}
-			for j, cell := range line {
-				if want := rendered.cells[i][j].style.Color; cell.style.Color != want {
-					t.Fatalf("static cell %d,%d color = %v, want unchanged %v", i, j, cell.style.Color, want)
+			want := spansOf(cellsOf(rendered.spans[i]))
+			if len(line) != len(want) {
+				t.Fatalf("static line %d spans = %v, want unchanged %v", i, line, want)
+			}
+			for j := range line {
+				if line[j] != want[j] {
+					t.Fatalf("static span %d,%d = %+v, want unchanged %+v", i, j, line[j], want[j])
 				}
 			}
 			checked = true
