@@ -35,6 +35,9 @@ type Palette struct {
 	Text, Muted, Dim ranch.Color
 	// Syntax is the syntax highlighting palette for fenced code.
 	Syntax SyntaxPalette
+	// Table styles rendered tables: border glyphs, padding, width cap.
+	// The zero value draws the default box grid.
+	Table TableStyle
 }
 
 // SyntaxPalette is the syntax highlighting color set for code fences.
@@ -47,6 +50,7 @@ type SyntaxPalette struct {
 type StyleBag struct {
 	md     mdColors
 	syntax syntaxColors
+	table  TableStyle
 	// baseBold and baseItalic paint every base text run with the attribute, so
 	// one renderer can carry a dimmed-italic family (thinking) while sharing
 	// all other colors. Headings, code, syntax, and emphasis keep their own
@@ -98,6 +102,7 @@ func StyleBagFromPalette(p Palette) StyleBag {
 		headings[i] = firstColor(p.Headings[i], headingFallback)
 	}
 	return StyleBag{
+		table: p.Table,
 		md: mdColors{
 			Headings: [6]string{
 				hexOf(headings[0]), hexOf(headings[1]), hexOf(headings[2]),
@@ -137,6 +142,76 @@ func StyleBagFromPalette(p Palette) StyleBag {
 			Punctuation: hexOf(p.Syntax.Punctuation),
 		},
 	}
+}
+
+// TableBorders is the set of glyphs a table grid is drawn with. A zero
+// glyph falls back to the matching glyph of TableBox, so a custom set
+// only names the glyphs it changes.
+type TableBorders struct {
+	Horizontal, Vertical                       rune
+	TopLeft, TopRight, BottomLeft, BottomRight rune
+	TopT, BottomT, LeftT, RightT, Cross        rune
+}
+
+// The preset border sets. TableBox is the default.
+var (
+	TableBox     = TableBorders{'─', '│', '┌', '┐', '└', '┘', '┬', '┴', '├', '┤', '┼'}
+	TableASCII   = TableBorders{'-', '|', '+', '+', '+', '+', '+', '+', '+', '+', '+'}
+	TableDouble  = TableBorders{'═', '║', '╔', '╗', '╚', '╝', '╦', '╩', '╠', '╣', '╬'}
+	TableRounded = TableBorders{'─', '│', '╭', '╮', '╰', '╯', '┬', '┴', '├', '┤', '┼'}
+)
+
+// filled returns the set with every unset glyph replaced by its box glyph.
+func (b TableBorders) filled() TableBorders {
+	out := b
+	pick := func(got, box rune) rune {
+		if got != 0 {
+			return got
+		}
+		return box
+	}
+	out.Horizontal = pick(b.Horizontal, TableBox.Horizontal)
+	out.Vertical = pick(b.Vertical, TableBox.Vertical)
+	out.TopLeft = pick(b.TopLeft, TableBox.TopLeft)
+	out.TopRight = pick(b.TopRight, TableBox.TopRight)
+	out.BottomLeft = pick(b.BottomLeft, TableBox.BottomLeft)
+	out.BottomRight = pick(b.BottomRight, TableBox.BottomRight)
+	out.TopT = pick(b.TopT, TableBox.TopT)
+	out.BottomT = pick(b.BottomT, TableBox.BottomT)
+	out.LeftT = pick(b.LeftT, TableBox.LeftT)
+	out.RightT = pick(b.RightT, TableBox.RightT)
+	out.Cross = pick(b.Cross, TableBox.Cross)
+	return out
+}
+
+// TableStyle configures how a table renders. The zero value is the
+// default: box borders, one cell of padding, dividers between rows,
+// natural column widths capped by the render width.
+type TableStyle struct {
+	// Borders is the glyph set. Zero glyphs fall back to TableBox.
+	Borders TableBorders
+	// BorderColor paints the grid. Unset falls back to
+	// Palette.CodeBlockBorder.
+	BorderColor ranch.Color
+	// MaxWidth caps the table width in cells. Zero means the render
+	// width.
+	MaxWidth int
+	// Padding is the blank cells between cell text and its borders.
+	// Zero means one.
+	Padding int
+	// HideRowDividers drops the divider line between body rows. The
+	// header divider always stays.
+	HideRowDividers bool
+	// FillWidth spreads slack over the columns so the grid fills the
+	// available width. Off keeps natural widths, which only grow as
+	// longer cells stream in.
+	FillWidth bool
+}
+
+// WithTable returns the bag with its table style replaced.
+func (b StyleBag) WithTable(s TableStyle) StyleBag {
+	b.table = s
+	return b
 }
 
 // Thinking returns the palette restyled for a thinking row: the base text runs

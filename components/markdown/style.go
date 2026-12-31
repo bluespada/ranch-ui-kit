@@ -106,6 +106,7 @@ type resolvedStyles struct {
 	diagram                   mermaid.Styles
 	headings                  [6]styleRun
 	hr, quoteBar, tableBorder styleRun
+	table                     TableStyle
 	listBullet, taskChecked   styleRun
 	taskUnchecked             styleRun
 	listEnumeration           styleRun
@@ -157,6 +158,7 @@ func resolve(bag *StyleBag) resolvedStyles {
 		hr:              pick(bag.md.HR),
 		quoteBar:        pick(bag.md.QuoteBorder),
 		tableBorder:     pick(bag.md.CodeBlockBorder),
+		table:           bag.table,
 		listBullet:      pick(bag.md.ListBullet),
 		listEnumeration: pick(listEnum),
 		emph:            pick(bag.md.Emph),
@@ -178,6 +180,9 @@ func resolve(bag *StyleBag) resolvedStyles {
 		},
 	}
 	out.headings = headings
+	if out.table.BorderColor != ranch.ColorDefault {
+		out.tableBorder = styleRun{}.Foreground(out.table.BorderColor)
+	}
 	return out
 }
 

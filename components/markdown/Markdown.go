@@ -147,6 +147,11 @@ type Renderer struct {
 	osc8      bool
 	lexers    lexer.Cache
 	codeCache map[string][]styledLine
+	// codeCacheBytes is the total retained size of codeCache entries,
+	// counted in styledLine words (plain bytes + span headers + text).
+	// The entry cap alone does not bound memory: one fence can hold
+	// thousands of lines.
+	codeCacheBytes int
 	// fenceMemo memoizes the fence currently streaming so a delta highlights only
 	// the lines it added. It is renderer state, not per-emitter, because a
 	// streamed fence spans many renders.
@@ -213,6 +218,12 @@ type renderScratch struct {
 	outLines  []string
 	outPlain  []string
 	outSpans  [][]ranch.Span
+	// spanArena backs every published line's spans for one render.
+	// Published spans are never written again (ranch store contract:
+	// a published value is read-only), so the arena is reset only by
+	// truncation at the next project, never mutated in place. One
+	// allocation serves all lines instead of one per line.
+	spanArena []ranch.Span
 }
 
 // renderedBlock is one render pass before projection to Output: structured
@@ -254,11 +265,26 @@ func (r *Renderer) project(br renderedBlock) Output {
 	lines := growStrings(r.scratch.outLines, len(br.lines))
 	plain := growStrings(r.scratch.outPlain, len(br.lines))
 	spans := growSpans(r.scratch.outSpans, len(br.lines))
+	// The frozen head already in r.output owns the arena prefix:
+	// truncate only the stale tail's spans, never the head's, or
+	// the tail would overwrite published lines. The head was
+	// truncated to the boundary by renderCurrent before this call,
+	// so its span count is the arena offset to append from.
+	arena := r.scratch.spanArena
+	start := 0
+	for _, l := range r.output.Spans {
+		start += len(l)
+	}
+	if start > len(arena) {
+		start = 0
+	}
+	arena = arena[:start]
 	for i, ln := range br.lines {
 		lines[i] = ln.ansi()
 		plain[i] = ln.plain
-		spans[i] = ln.ranchSpans()
+		arena, spans[i] = ln.appendRanchSpans(arena)
 	}
+	r.scratch.spanArena = arena
 	r.scratch.outLines = lines
 	r.scratch.outPlain = plain
 	r.scratch.outSpans = spans
@@ -314,6 +340,53 @@ func (r *Renderer) SetLiteralMarkup(literal bool) *Renderer {
 	r.literalMarkup = literal
 	r.Invalidate()
 	return r
+}
+
+// SetTableStyle replaces how tables draw and invalidates the frame,
+// because the glyph set and layout decide what an already-parsed table
+// shows. A theme carries the same choice through Palette.Table.
+func (r *Renderer) SetTableStyle(s TableStyle) *Renderer {
+	r.style.table = s
+	r.resolved = resolve(&r.style)
+	r.Invalidate()
+	return r
+}
+
+// fenceCost is the retained size of one cached fence in bytes:
+// plain text plus span headers and their text.
+func fenceCost(lines []styledLine) int {
+	n := 0
+	for _, ln := range lines {
+		n += len(ln.plain)
+		for _, sp := range ln.spans {
+			n += len(sp.text) + 24
+		}
+	}
+	return n
+}
+
+// putCode stores one highlighted fence under byte accounting. A
+// fence larger than the whole budget is not stored: keeping it
+// would evict everything else for one entry that a re-render of the
+// same document would rarely hit again. When the budget would be
+// exceeded, the cache clears as a whole rather than evicting
+// entries one by one: map iteration order makes fine-grained
+// eviction nondeterministic for style, and a transcript that fills
+// the budget is not re-rendering the same fences anyway.
+func (r *Renderer) putCode(key string, lines []styledLine) {
+	cost := fenceCost(lines)
+	if cost > codeCacheMaxBytes {
+		return
+	}
+	if old, ok := r.codeCache[key]; ok {
+		r.codeCacheBytes -= fenceCost(old)
+	}
+	if r.codeCacheBytes+cost > codeCacheMaxBytes || len(r.codeCache) >= codeCacheMaxEntries {
+		clear(r.codeCache)
+		r.codeCacheBytes = 0
+	}
+	r.codeCache[key] = lines
+	r.codeCacheBytes += cost
 }
 
 // String names the mode so tests and errors can report it.
@@ -486,6 +559,13 @@ func (r *Renderer) wrapLines(br renderedBlock, width int) renderedBlock {
 	wrapped := r.scratch.wrapped[:0]
 	for i, ln := range br.lines {
 		starts[i] = len(wrapped)
+		if i < len(br.static) && br.static[i] {
+			// Fixed structure (a table grid, a diagram) was built at this
+			// width already. Folding it again splits border lines and
+			// reflows cells on every delta, which is the flicker.
+			wrapped = append(wrapped, ln)
+			continue
+		}
 		wrapped = appendWrap(wrapped, ln, width)
 	}
 	starts[len(br.lines)] = len(wrapped)
@@ -560,6 +640,7 @@ func (r *Renderer) SetStyle(style StyleBag) {
 	r.style = style
 	r.resolved = resolve(&style)
 	clear(r.codeCache)
+	r.codeCacheBytes = 0
 	r.fenceMemo.reset()
 	r.Invalidate()
 }
@@ -568,13 +649,41 @@ func (r *Renderer) SetStyle(style StyleBag) {
 // leak test asserts stays bounded across a long stream. The reusable frame plus
 // the accumulated source are bounded by the document, never by the delta count.
 func (r *Renderer) CacheBytes() int {
-	n := len(r.source) + r.rawIn.Len() + r.normed.Len()
-	for _, lines := range r.codeCache {
-		for _, ln := range lines {
-			n += len(ln.plain)
-		}
-	}
-	return n
+	return len(r.source) + r.rawIn.Len() + r.normed.Len() + r.codeCacheBytes
+}
+
+// Release drops every retained buffer and cache: scratch capacities,
+// the span arena, the code cache, and the open-fence memo. The
+// renderer stays usable; the next render re-allocates what it needs.
+// Reset keeps caches for a following stream in the same renderer;
+// Release is the end-of-life counterpart, called when a document is
+// done and the renderer will be reused for an unrelated one (or never).
+// No lock is taken: the renderer is loop-owned, one goroutine drives it.
+func (r *Renderer) Release() {
+	r.scratch.emitter.lines = nil
+	r.scratch.emitter.spanBuf = nil
+	r.scratch.emitter.blocks = nil
+	r.scratch.emitter.attrs = nil
+	r.scratch.emitter.fixed = nil
+	r.scratch.emitter.decor = nil
+	r.scratch.starts = nil
+	r.scratch.wrapped = nil
+	r.scratch.preStatic = nil
+	r.scratch.preDecor = nil
+	r.scratch.static = nil
+	r.scratch.decor = nil
+	r.scratch.blocks = nil
+	r.scratch.outLines = nil
+	r.scratch.outPlain = nil
+	r.scratch.outSpans = nil
+	r.scratch.spanArena = nil
+	clear(r.codeCache)
+	r.codeCacheBytes = 0
+	r.fenceMemo.reset()
+	r.norm.reset()
+	r.rawIn.Reset()
+	r.normed.Reset()
+	r.Reset()
 }
 
 // FinishStream flushes the normalizer's held-back suffix without rendering, so a

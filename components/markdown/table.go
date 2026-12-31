@@ -132,8 +132,14 @@ func (e *emitter) buildTable(data *tableData) []styledLine {
 		floorRow(row)
 	}
 	// The content budget is what the columns share once the borders and the
-	// padding around each cell are paid for.
-	usable := e.width - (3*cols + 1)
+	// padding around each cell are paid for. MaxWidth caps it below the
+	// render width without touching how the rest of the page wraps.
+	limit := e.width
+	if mw := e.resolved.table.MaxWidth; mw > 0 && mw < limit {
+		limit = mw
+	}
+	pad := e.tablePad()
+	usable := limit - (cols*(2*pad+1) + 1)
 	if usable < cols {
 		return e.rawTableFallback(data, cols)
 	}
@@ -172,6 +178,7 @@ func (e *emitter) buildTable(data *tableData) []styledLine {
 			wantTotal += w
 		}
 		extra := usable - floorTotal
+		given := 0
 		for i := range widths {
 			widths[i] = floors[i]
 			if wantTotal > 0 && extra > 0 && want[i] > 0 {
@@ -180,11 +187,36 @@ func (e *emitter) buildTable(data *tableData) []styledLine {
 			if widths[i] < floors[i] {
 				widths[i] = floors[i]
 			}
+			given += widths[i] - floors[i]
 		}
-	} else if total < usable {
+		// Integer division strands the remainder, which left the grid a
+		// few cells short of the budget and shifted as cells arrived.
+		// Hand it to the columns with the most unmet want, capped at
+		// their natural width, like grok's distributor.
+		for i := 0; i < cols && given < extra; i++ {
+			if widths[i] < floors[i]+want[i] {
+				widths[i]++
+				given++
+			}
+		}
+	} else if total < usable && e.resolved.table.FillWidth {
 		widths = growColumns(widths, usable-total)
 	}
 	return e.drawTable(data, widths, aligns)
+}
+
+// tablePad is the blank cells on each side of a cell. Zero or negative
+// in the style means the default single cell.
+func (e *emitter) tablePad() int {
+	if p := e.resolved.table.Padding; p > 0 {
+		return p
+	}
+	return 1
+}
+
+// tableBorders is the resolved glyph set: unset glyphs fall back to box.
+func (e *emitter) tableBorders() TableBorders {
+	return e.resolved.table.Borders.filled()
 }
 
 // growColumns spreads slack over the columns in proportion to what each already
@@ -290,16 +322,18 @@ func (e *emitter) rawTableFallback(data *tableData, cols int) []styledLine {
 func (e *emitter) drawTable(data *tableData, widths []int, aligns []extensionast.Alignment) []styledLine {
 	var out []styledLine
 	border := e.resolved.tableBorder
-	line := func(l, m, r string) styledLine {
+	g := e.tableBorders()
+	pad := e.tablePad()
+	line := func(l, m, r rune) styledLine {
 		var raw strings.Builder
-		raw.WriteString(l)
+		raw.WriteRune(l)
 		for i, w := range widths {
 			if i > 0 {
-				raw.WriteString(m)
+				raw.WriteRune(m)
 			}
-			raw.WriteString(strings.Repeat("─", w+2))
+			raw.WriteString(strings.Repeat(string(g.Horizontal), w+2*pad))
 		}
-		raw.WriteString(r)
+		raw.WriteRune(r)
 		return plainStyledLine(raw.String(), border)
 	}
 	wrapped := func(row [][]styledLine) [][][]styledLine {
@@ -329,20 +363,20 @@ func (e *emitter) drawTable(data *tableData, widths []int, aligns []extensionast
 		}
 		return rows
 	}
-	out = append(out, line("┌", "┬", "┐"))
+	out = append(out, line(g.TopLeft, g.TopT, g.TopRight))
 	for _, visual := range wrapped(data.header) {
 		out = append(out, e.bodyLine(visual, widths, aligns, border))
 	}
-	out = append(out, line("├", "┼", "┤"))
+	out = append(out, line(g.LeftT, g.Cross, g.RightT))
 	for i, row := range data.body {
 		for _, visual := range wrapped(row) {
 			out = append(out, e.bodyLine(visual, widths, aligns, border))
 		}
-		if i < len(data.body)-1 {
-			out = append(out, line("├", "┼", "┤"))
+		if i < len(data.body)-1 && !e.resolved.table.HideRowDividers {
+			out = append(out, line(g.LeftT, g.Cross, g.RightT))
 		}
 	}
-	out = append(out, line("└", "┴", "┘"))
+	out = append(out, line(g.BottomLeft, g.BottomT, g.BottomRight))
 	return out
 }
 
@@ -351,35 +385,36 @@ func (e *emitter) drawTable(data *tableData, widths []int, aligns []extensionast
 // cell's text keeps whatever color its own runs asked for.
 func (e *emitter) bodyLine(row [][]styledLine, widths []int, aligns []extensionast.Alignment, bar styleRun) styledLine {
 	b := e.newLineBuilder()
+	v := string(e.tableBorders().Vertical)
 	for i, w := range widths {
-		b.write(bar, "│")
+		b.write(bar, v)
 		cell := styledLine{}
 		if i < len(row) && len(row[i]) > 0 {
 			cell = row[i][0]
 		}
 		cell = truncateStyledLine(cell, w, e.resolved.text)
-		lead, trail := cellPaddingCounts(cell.width(), w, aligns[i])
+		lead, trail := cellPaddingCounts(cell.width(), w, aligns[i], e.tablePad())
 		b.write(styleRun{}, strings.Repeat(" ", lead))
 		b.writeLine(cell)
 		b.write(styleRun{}, strings.Repeat(" ", trail))
 	}
-	b.write(bar, "│")
+	b.write(bar, v)
 	return b.line()
 }
 
 // cellPaddingCounts reports the blank cells on each side of one cell's text:
 // the alignment picks the side that takes the slack, and each side keeps the
 // single space that separates the text from the border.
-func cellPaddingCounts(cellWidth, w int, a extensionast.Alignment) (lead, trail int) {
-	pad := max(w-cellWidth, 0)
+func cellPaddingCounts(cellWidth, w int, a extensionast.Alignment, pad int) (lead, trail int) {
+	slack := max(w-cellWidth, 0)
 	switch a {
 	case extensionast.AlignRight:
-		return pad + 1, 1
+		return slack + pad, pad
 	case extensionast.AlignCenter:
-		left := pad / 2
-		return left + 1, pad - left + 1
+		left := slack / 2
+		return left + pad, slack - left + pad
 	default:
-		return 1, pad + 1
+		return pad, slack + pad
 	}
 }
 

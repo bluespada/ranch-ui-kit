@@ -207,3 +207,126 @@ func TestRenderMermaidFenceCarriesDiagramStyles(t *testing.T) {
 		t.Fatalf("plain = %q, want a node-text-styled diagram span", out.Plain)
 	}
 }
+
+const mdTableSrc = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
+
+func styledTable(t *testing.T, s TableStyle) []string {
+	t.Helper()
+	r := testRenderer(t, Palette{}, false).SetTableStyle(s)
+	return r.RenderOutput(mdTableSrc, 40).Plain
+}
+
+func TestTableVariantGlyphs(t *testing.T) {
+	cases := []struct {
+		name string
+		s    TableStyle
+		want []string
+	}{
+		{"box", TableStyle{}, []string{"┌───┬───┐", "├───┼───┤", "└───┴───┘"}},
+		{"ascii", TableStyle{Borders: TableASCII}, []string{"+---+---+", "| a | b |"}},
+		{"double", TableStyle{Borders: TableDouble}, []string{"╔═══╦═══╗", "╠═══╬═══╣", "╚═══╩═══╝"}},
+		{"rounded", TableStyle{Borders: TableRounded}, []string{"╭───┬───╮", "╰───┴───╯"}},
+		{"partial-custom", TableStyle{Borders: TableBorders{TopLeft: 'X'}}, []string{"X───┬───┐"}},
+	}
+	for _, c := range cases {
+		lines := styledTable(t, c.s)
+		joined := strings.Join(lines, "\n")
+		t.Run(c.name, func(t *testing.T) {
+			for _, w := range c.want {
+				if len(c.want) == 1 {
+					if !strings.Contains(joined, w) {
+						t.Fatalf("plain = %q, want %q", lines, w)
+					}
+					return
+				}
+				if !strings.Contains(joined, w) {
+					t.Fatalf("plain = %q, want %q", lines, w)
+				}
+			}
+		})
+	}
+}
+
+func TestTableStyleOptions(t *testing.T) {
+	plain := styledTable(t, TableStyle{Padding: 2})
+	if got := visibleWidth(plain[0]); got != 13 {
+		t.Fatalf("padding 2 top width = %d, want 13: %q", got, plain[0])
+	}
+	if !strings.Contains(plain[1], "  a  ") {
+		t.Fatalf("padded header = %q, want two-space cell padding", plain[1])
+	}
+	noDiv := styledTable(t, TableStyle{HideRowDividers: true})
+	dividers := 0
+	for _, l := range noDiv {
+		if strings.HasPrefix(l, "├") {
+			dividers++
+		}
+	}
+	if len(noDiv) != 6 || dividers != 1 {
+		t.Fatalf("no-divider lines = %d (%q), want 6 lines with only the header divider", len(noDiv), noDiv)
+	}
+	filled := styledTable(t, TableStyle{FillWidth: true})
+	if got := visibleWidth(filled[0]); got != 40 {
+		t.Fatalf("fill top width = %d, want 40: %q", got, filled[0])
+	}
+	natural := styledTable(t, TableStyle{})
+	if got := visibleWidth(natural[0]); got != 9 {
+		t.Fatalf("natural top width = %d, want 9: %q", got, natural[0])
+	}
+	capped := testRenderer(t, Palette{}, false).SetTableStyle(TableStyle{MaxWidth: 12}).
+		RenderOutput("| a very long cell text | b |\n|---|---|\n| 1 | 2 |\n", 40).Plain
+	for _, l := range capped {
+		if visibleWidth(l) > 12 {
+			t.Fatalf("capped line %q width %d > 12", l, visibleWidth(l))
+		}
+	}
+}
+
+func TestTableBorderColorOverride(t *testing.T) {
+	red := ranch.ColorHex("FF0000")
+	r := testRenderer(t, Palette{CodeBlockBorder: ranch.ColorHex("00FF00")}, false).
+		SetTableStyle(TableStyle{BorderColor: red})
+	out := r.RenderOutput(mdTableSrc, 40)
+	saw := false
+	for _, line := range out.Spans {
+		for _, span := range line {
+			if strings.ContainsAny(span.Text, "┌┬┐") {
+				if span.Style.Color != red {
+					t.Fatalf("border span %q color = %+v, want red override", span.Text, span.Style.Color)
+				}
+				saw = true
+			}
+		}
+	}
+	if !saw {
+		t.Fatalf("plain = %q, want a border span", out.Plain)
+	}
+}
+
+func TestStreamedTableStaysGridAndWidthMonotonic(t *testing.T) {
+	r := testRenderer(t, Palette{}, false)
+	chunks := []string{"| a | b |\n", "|---|---|\n", "| 1 |", " 2 |\n", "| 3 | 4 |\n"}
+	prevWidth := 0
+	for i, chunk := range chunks {
+		out := r.PushAndRender(chunk, 40)
+		joined := strings.Join(out.Plain, "\n")
+		if i >= 1 && !strings.Contains(joined, "┌") {
+			t.Fatalf("chunk %d: plain = %q, want a drawn table from the first complete grid", i, out.Plain)
+		}
+		for _, l := range out.Plain {
+			if w := visibleWidth(l); w < prevWidth && strings.Contains(l, "│") {
+				// border lines only: content lines share the same grid
+				if strings.ContainsAny(l, "┌┬┐├┼┤└┴┘│─") && w < prevWidth {
+					t.Fatalf("chunk %d: table width shrank %d -> %d: %q", i, prevWidth, w, out.Plain)
+				}
+			}
+		}
+		if len(out.Plain) > 0 {
+			w := visibleWidth(out.Plain[0])
+			if w < prevWidth {
+				t.Fatalf("chunk %d: top width shrank %d -> %d", i, prevWidth, w)
+			}
+			prevWidth = w
+		}
+	}
+}
