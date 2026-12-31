@@ -243,6 +243,9 @@ func wrapLabel(label string, width, maxLines int) []string {
 	if width < 1 {
 		width = 1
 	}
+	if maxLines < 1 {
+		maxLines = 1
+	}
 	var lines []string
 	var cur []rune
 	curW := 0
