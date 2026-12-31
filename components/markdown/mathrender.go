@@ -5,16 +5,23 @@ import (
 	"unicode/utf8"
 )
 
-// This file is the rendering half of the math converter: the pieces that turn one already-read
-// atom into comment-safe text a terminal can show. It is separate from the reader in math.go so
-// each file holds one concern, and so a change to how a fraction or a script reads does not have
-// to be found in the middle of a TeX scanner.
-//
-// None of these functions panic: anything unrecognized degrades to something printable.
+// Rendering half of the math converter: fonts, accents, fractions,
+// roots, delimiters. None of these panic.
 
-// applyFont maps an alphabet command over its argument.
+// applyFont maps an old-style alphabet command over its argument.
+// These commands are also mathText in grok; the alphabet ranges are
+// identical, so this stays a thin wrapper over mathAlphabet via a
+// raw group rendered in text mode first.
 func (c *mathConverter) applyFont(font string) string {
-	arg := c.readGroup()
+	raw, ok := c.rawGroup()
+	var arg string
+	if ok {
+		arg = renderAtom(raw, c.depth, mathText, c.flat)
+	} else if c.pos < len(c.src) {
+		r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+		c.pos += size
+		arg = string(r)
+	}
 	var b strings.Builder
 	for _, r := range arg {
 		b.WriteRune(mathAlphabet(font, r))
@@ -22,8 +29,127 @@ func (c *mathConverter) applyFont(font string) string {
 	return b.String()
 }
 
-// mathAlphabet maps one rune into an alphabet block, falling back to
-// the plain rune when the block has no codepoint for it.
+// applyFontMapped maps the grok special-case alphabets: mathbb,
+// mathcal, mathfrak, mathbf with their reserved codepoints.
+func (c *mathConverter) applyFontMapped(font string) string {
+	raw, ok := c.rawGroup()
+	var arg string
+	if ok {
+		arg = renderAtom(raw, c.depth, c.mode, c.flat)
+	} else if c.pos < len(c.src) && c.src[c.pos] == '\\' {
+		c.pos++
+		tmp := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+		c.command(tmp)
+		arg = strings.Join(tmp.strings(), "\n")
+	} else if c.pos < len(c.src) {
+		r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+		c.pos += size
+		arg = string(r)
+	}
+	var b strings.Builder
+	for _, r := range arg {
+		b.WriteRune(mathAlphabetMapped(font, r))
+	}
+	return b.String()
+}
+
+func mathAlphabetMapped(font string, r rune) rune {
+	switch font {
+	case "bb":
+		switch r {
+		case 'C':
+			return 'ℂ'
+		case 'H':
+			return 'ℍ'
+		case 'N':
+			return 'ℕ'
+		case 'P':
+			return 'ℙ'
+		case 'Q':
+			return 'ℚ'
+		case 'R':
+			return 'ℝ'
+		case 'Z':
+			return 'ℤ'
+		}
+		if r >= 'A' && r <= 'Z' {
+			return '\U0001d538' + (r - 'A')
+		}
+		if r >= 'a' && r <= 'z' {
+			return '\U0001d552' + (r - 'a')
+		}
+		if r >= '0' && r <= '9' {
+			return '\U0001d7d8' + (r - '0')
+		}
+		return r
+	case "cal":
+		switch r {
+		case 'B':
+			return 'ℬ'
+		case 'E':
+			return 'ℰ'
+		case 'F':
+			return 'ℱ'
+		case 'H':
+			return 'ℋ'
+		case 'I':
+			return 'ℐ'
+		case 'L':
+			return 'ℒ'
+		case 'M':
+			return 'ℳ'
+		case 'R':
+			return 'ℛ'
+		case 'e':
+			return 'ℯ'
+		case 'g':
+			return 'ℊ'
+		case 'o':
+			return 'ℴ'
+		}
+		if r >= 'A' && r <= 'Z' {
+			return '\U0001d49c' + (r - 'A')
+		}
+		if r >= 'a' && r <= 'z' {
+			return '\U0001d4b6' + (r - 'a')
+		}
+		return r
+	case "frak":
+		switch r {
+		case 'C':
+			return 'ℭ'
+		case 'H':
+			return 'ℌ'
+		case 'I':
+			return 'ℑ'
+		case 'R':
+			return 'ℜ'
+		case 'Z':
+			return 'ℨ'
+		}
+		if r >= 'A' && r <= 'Z' {
+			return '\U0001d504' + (r - 'A')
+		}
+		if r >= 'a' && r <= 'z' {
+			return '\U0001d51e' + (r - 'a')
+		}
+		return r
+	case "bold":
+		if r >= 'A' && r <= 'Z' {
+			return '\U0001d400' + (r - 'A')
+		}
+		if r >= 'a' && r <= 'z' {
+			return '\U0001d41a' + (r - 'a')
+		}
+		if r >= '0' && r <= '9' {
+			return '\U0001d7ce' + (r - '0')
+		}
+		return r
+	}
+	return r
+}
+
+// mathAlphabet maps one rune into an old-style alphabet block.
 func mathAlphabet(font string, r rune) rune {
 	upper := r >= 'A' && r <= 'Z'
 	idx := r - 'A'
@@ -34,27 +160,21 @@ func mathAlphabet(font string, r rune) rune {
 		idx = r - 'a'
 	}
 	switch font {
-	case "bb":
-		if !upper || idx > 25 {
-			return r
-		}
-		return '\U0001d538' + idx
-	case "cal":
-		if !upper || idx > 25 {
-			return r
-		}
-		return '\U0001d49c' + idx
+	case "bb", "cal":
+		return mathAlphabetMapped(font, r)
 	case "bold":
 		if upper {
 			return '\U0001d400' + idx
 		}
 		return '\U0001d41a' + idx
 	case "it":
-		if !upper && idx > 19 && idx != 20 {
-			return r
-		}
 		if upper {
 			return '\U0001d434' + idx
+		}
+		// Mathematical italic small h has no codepoint in its block;
+		// grok old path also left it plain through the range guard.
+		if r == 'h' {
+			return r
 		}
 		return '\U0001d44e' + idx
 	case "sf":
@@ -70,7 +190,20 @@ func mathAlphabet(font string, r rune) rune {
 
 // accent applies a combining mark to the last rune of its argument.
 func (c *mathConverter) accent(mark string) string {
-	arg := c.readGroup()
+	raw, ok := c.rawGroup()
+	var arg string
+	if ok {
+		arg = renderAtom(raw, c.depth, c.mode, c.flat)
+	} else if c.pos < len(c.src) && c.src[c.pos] == '\\' {
+		c.pos++
+		tmp := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+		c.command(tmp)
+		arg = strings.Join(tmp.strings(), "\n")
+	} else if c.pos < len(c.src) {
+		r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+		c.pos += size
+		arg = string(r)
+	}
 	runes := []rune(arg)
 	if len(runes) == 0 {
 		return ""
@@ -78,12 +211,6 @@ func (c *mathConverter) accent(mark string) string {
 	return string(runes[:len(runes)-1]) + string(runes[len(runes)-1]) + mark
 }
 
-// mathFraction renders one fraction as a vulgar form when both parts
-// are small integers, and as a quotient otherwise.
-//
-// A part is parenthesized only when it needs to be, which is when it is longer than one rune and
-// holds an operator or a space: (dy)/(dx) carries four parentheses nobody needs, while x/(y − z)
-// needs its pair to keep the subtraction inside the denominator.
 func mathFraction(num, den string) string {
 	if info, ok := latexVulgar[num+"/"+den]; ok {
 		return info
@@ -94,8 +221,6 @@ func mathFraction(num, den string) string {
 	return fractionPart(num) + "/" + fractionPart(den)
 }
 
-// fractionPart wraps one side of a fraction in parentheses when leaving it bare would change how
-// the expression reads.
 func fractionPart(s string) string {
 	if needsFractionParens(s) {
 		return "(" + s + ")"
@@ -103,9 +228,6 @@ func fractionPart(s string) string {
 	return s
 }
 
-// needsFractionParens reports whether one side of a fraction has to be parenthesized. A single rune
-// never does, and neither does a run of plain letters or digits: only an operator or a space makes
-// a bare part ambiguous.
 func needsFractionParens(s string) bool {
 	if len([]rune(s)) <= 1 {
 		return false
@@ -119,24 +241,28 @@ func needsFractionParens(s string) bool {
 	return false
 }
 
-// mathRoot renders one root. An index of two or three has a Unicode
-// radical sign, so only those collapse; any other index reads in
-// front of the radical.
-func mathRoot(index, radicand string) string {
+// mathRoot renders one root. Index 2/3/4 collapse to a radical;
+// other indices read as a superscript prefix (grok) instead of
+// leaking the bracket form the old code produced.
+func mathRoot(index string, hasIndex bool, radicand string) string {
+	if !hasIndex {
+		return "\u221a" + radicand
+	}
 	switch index {
-	case "", "2":
+	case "2":
 		return "\u221a" + radicand
 	case "3":
 		return "\u221b" + radicand
-	default:
-		return "\u221b[" + index + "]{" + radicand + "}"
+	case "4":
+		return "\u221c" + radicand
 	}
+	if sup := superscriptString(index); sup != "" {
+		return sup + "\u221a" + radicand
+	}
+	return "(" + index + ")" + "\u221a" + radicand
 }
 
-// delimiter renders the delimiter that follows a sizing command. It skips the whitespace TeX
-// allows between the command and its delimiter, keeps a braced or single-character delimiter,
-// converts a command delimiter through the symbol table, and renders an invisible delimiter as
-// nothing.
+// delimiter renders the delimiter after a sizing command.
 func (c *mathConverter) delimiter() string {
 	for c.pos < len(c.src) && isMathSpace(c.src[c.pos]) {
 		c.pos++
@@ -150,21 +276,24 @@ func (c *mathConverter) delimiter() string {
 	}
 	if c.src[c.pos] == '\\' {
 		c.pos++
-		return c.command()
+		// \| is the double vertical bar, never an escaped single bar.
+		if c.pos < len(c.src) && c.src[c.pos] == '|' {
+			c.pos++
+			return "\u2016"
+		}
+		tmp := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+		c.command(tmp)
+		return strings.Join(tmp.strings(), "\n")
 	}
-	if c.src[c.pos] == '{' {
-		return c.readGroup()
+	raw, ok := c.rawGroup()
+	if ok {
+		return renderAtom(raw, c.depth, c.mode, c.flat)
 	}
 	r, size := utf8.DecodeRuneInString(c.src[c.pos:])
 	c.pos += size
 	return string(r)
 }
 
-// isWordlikeScript reports whether a script argument reads as a word rather than as indices.
-//
-// A run of at least three ASCII letters is a label, and drawing it as subscript letters is
-// unreadable in a terminal font: the reference draws the line there for that reason,
-// and a text-family wrapper is the author saying so outright.
 func isWordlikeScript(atom, rendered string) bool {
 	for _, marker := range []string{"\\text", "\\mathrm", "\\mathsf", "\\mathtt", "\\mathit", "\\operatorname", "\\mbox", "\\hbox"} {
 		if strings.Contains(atom, marker) {

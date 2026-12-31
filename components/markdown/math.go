@@ -4,6 +4,7 @@ package markdown
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
@@ -94,153 +95,133 @@ const maxMathSourceLen = 4096
 // drive the stack further.
 const maxMathDepth = 32
 
-// mathConverter reads one TeX span into Unicode. It is deliberately
-// not a TeX engine: anything it does not recognise degrades to its
-// bare name, and nothing it does panics.
+// mathMode distinguishes math typography from text fragments:
+// the minus and prime substitutions apply in math, never in text
+// (grok Mode).
+type mathMode int
+
+const (
+	mathMath mathMode = iota
+	mathText
+)
+
+// mathConverter reads one TeX span into a mathBox. It is not a TeX
+// engine: unrecognised commands degrade to their bare name, and
+// nothing panics. Depth is capped like grok MAX_DEPTH.
 type mathConverter struct {
 	src   string
 	pos   int
 	depth int
+	mode  mathMode
+	flat  bool
 }
 
-// convertMath renders one TeX span. The returned string carries
-// newlines as row separators, so a display span renders as several
-// lines and an inline one collapses into a single line.
-//
-// A span longer than the cap renders as its raw source: the guard
-// keeps the tail's per-chunk re-render cheap and refuses to spend an
-// unbounded conversion on something nobody will read.
-func convertMath(tex string) string {
-	if len(tex) > maxMathSourceLen {
-		return tex
-	}
-	c := &mathConverter{src: strings.TrimSpace(tex)}
-	return c.sequence()
-}
+func (c *mathConverter) sequenceInto(box *mathBox) { c.sequence(box) }
 
-// convertMathRows renders one math span as display rows. Leading
-// whitespace is structural and kept, because the caller aligns a
-// display span as a block; only the trailing whitespace of each row
-// is trimmed.
-func convertMathRows(tex string, display bool) []string {
-	if len(tex) > maxMathSourceLen {
-		return []string{strings.TrimRight(tex, " \t")}
-	}
-	rows := strings.Split(convertMath(tex), "\n")
-	if !display {
-		// An inline span collapses its rows into one line rather
-		// than breaking the paragraph it sits in. Row ends are
-		// trimmed here too, so the joins do not leave stray spaces
-		// from the source's alignment padding.
-		var sb strings.Builder
-		for i, row := range rows {
-			if i > 0 {
-				sb.WriteString("; ")
-			}
-			sb.WriteString(strings.TrimRight(row, " \t"))
-		}
-		return []string{sb.String()}
-	}
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, strings.TrimRight(row, " \t"))
-	}
-	return out
-}
-
-// sequence renders every atom up to the closing brace or the end of
-// the span.
-func (c *mathConverter) sequence() string {
-	var b strings.Builder
-	// lastSpace tracks whether the previous atom ended in a space, so a spacing command beside
-	// ordinary whitespace does not double it. TeX's own spacing commands are relative to the
-	// surrounding glue, and a run of two spaces reads as a gap the author never wrote.
+func (c *mathConverter) sequence(box *mathBox) {
 	lastSpace := false
 	for c.pos < len(c.src) {
 		ch := c.src[c.pos]
 		switch {
 		case ch == '}':
-			return b.String()
+			return
 		case ch == '{':
 			c.pos++
 			if c.depth >= maxMathDepth {
-				b.WriteString(c.skipGroup())
+				box.pushStr(c.skipGroup())
 				continue
 			}
 			c.depth++
-			inner := c.sequence()
+			c.sequence(box)
 			c.depth--
 			if c.pos < len(c.src) && c.src[c.pos] == '}' {
 				c.pos++
 			}
-			b.WriteString(inner)
 		case ch == '^' || ch == '_':
 			c.pos++
-			b.WriteString(c.script(ch))
+			box.pushStr(c.script(ch))
+			lastSpace = false
 		case ch == '\\':
 			c.pos++
 			if c.pos < len(c.src) && c.src[c.pos] == '\\' {
-				// TeX writes a row break as a double backslash.
 				c.pos++
-				b.WriteString("\n")
+				if c.flat {
+					if !box.atLineStart() {
+						for box.endsWithSpace() && !box.atLineStart() {
+							line := box.lines[box.anchor]
+							box.lines[box.anchor] = line[:len(line)-1]
+						}
+						box.pushStr("; ")
+					}
+				} else {
+					box.vbreak()
+					lastSpace = false
+					continue
+				}
 				lastSpace = false
 				continue
 			}
-			out := c.command()
-			if isSpaceOnly(out) {
-				// A thin space beside an existing gap is the same gap. A wide space is a
-				// deliberate gap of its own and survives, so \quad keeps its two columns
-				// next to ordinary whitespace.
-				if len(out) > 1 || !lastSpace {
-					b.WriteString(out)
+			before := box.cur()
+			c.command(box)
+			if box.cur() != before {
+				lastSpace = strings.HasSuffix(box.cur(), " ") && !strings.HasSuffix(box.cur(), "  ")
+			}
+		case ch == '&':
+			// Inside an environment the cell split already consumed
+			// alignment markers; a bare & here is a field separator.
+			c.pos++
+			if !lastSpace {
+				box.pushStr(" ")
+			}
+			lastSpace = true
+		case ch == '\n':
+			c.pos++
+			if !c.flat {
+				box.vbreak()
+				lastSpace = false
+			} else {
+				for c.pos < len(c.src) && isMathSpace(c.src[c.pos]) {
+					c.pos++
+				}
+				if !lastSpace && !box.atLineStart() {
+					box.pushStr(" ")
 				}
 				lastSpace = true
-				continue
 			}
-			b.WriteString(out)
-			lastSpace = false
-		case ch == '&' || ch == '\n':
-			// An alignment column separator inside a multi-row
-			// environment separates fields, not words.
-			c.pos++
-			b.WriteByte(' ')
-			lastSpace = true
 		case isMathSpace(ch):
-			c.pos++
-			for c.pos < len(c.src) && isMathSpace(c.src[c.pos]) {
+			for c.pos < len(c.src) && isMathSpace(c.src[c.pos]) && c.src[c.pos] != '\n' {
 				c.pos++
 			}
-			// A gap at the start of a line is not a gap: it would shift the whole expression right
-			// against the prose around it, which is what an invisible delimiter leaves behind.
-			if !lastSpace && b.Len() > 0 {
-				b.WriteByte(' ')
+			if c.pos < len(c.src) && c.src[c.pos] == '\n' && !c.flat {
+				continue
+			}
+			if !lastSpace && !box.atLineStart() {
+				box.pushStr(" ")
 			}
 			lastSpace = true
-		case ch == '-':
-			// A hyphen in a formula is a minus sign, and the two have different shapes: a reader who
-			// sees a hyphen in "y - z" reads a range or a compound word, not a subtraction.
+		case ch == '-' && c.mode == mathMath:
 			c.pos++
-			b.WriteString("\u2212")
+			box.pushStr("\u2212")
 			lastSpace = false
-		case ch == '\'':
-			// A prime is the derivative mark TeX writes as an apostrophe.
+		case ch == '\'' && c.mode == mathMath:
 			c.pos++
-			b.WriteString("\u2032")
+			box.pushStr("\u2032")
 			lastSpace = false
 		default:
-			b.WriteByte(ch)
-			c.pos++
+			r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+			if size <= 0 {
+				size = 1
+			}
+			c.pos += size
+			box.pushStr(string(r))
 			lastSpace = false
 		}
 	}
-	return b.String()
 }
 
-// skipGroup copies the remainder of a too-deep group verbatim and
-// consumes it, so a later atom is not read as part of it.
 func (c *mathConverter) skipGroup() string {
 	depth := 1
-	var b strings.Builder
+	start := c.pos
 	for c.pos < len(c.src) && depth > 0 {
 		switch c.src[c.pos] {
 		case '{':
@@ -248,55 +229,424 @@ func (c *mathConverter) skipGroup() string {
 		case '}':
 			depth--
 			if depth == 0 {
+				s := c.src[start:c.pos]
 				c.pos++
-				return b.String()
+				return s
 			}
 		}
-		b.WriteByte(c.src[c.pos])
 		c.pos++
+	}
+	return c.src[start:c.pos]
+}
+
+// rawGroup returns the raw body of a following braced group
+// without rendering, advancing past it. ok false when no group.
+func (c *mathConverter) rawGroup() (string, bool) {
+	for c.pos < len(c.src) && isMathSpace(c.src[c.pos]) {
+		c.pos++
+	}
+	if c.pos >= len(c.src) || c.src[c.pos] != '{' {
+		return "", false
+	}
+	c.pos++
+	depth := 1
+	start := c.pos
+	for c.pos < len(c.src) {
+		if c.src[c.pos] == '{' {
+			depth++
+		} else if c.src[c.pos] == '}' {
+			depth--
+			if depth == 0 {
+				s := c.src[start:c.pos]
+				c.pos++
+				return s, true
+			}
+		}
+		c.pos++
+	}
+	return c.src[start:c.pos], true
+}
+
+// command renders one backslash command into box. Unknown names
+// degrade to the bare name.
+func (c *mathConverter) command(box *mathBox) {
+	name := c.readName()
+	if name == "" {
+		if c.pos >= len(c.src) {
+			return
+		}
+		ch := c.src[c.pos]
+		c.pos++
+		if _, ok := latexSpacingPunct[ch]; ok {
+			box.pushStr(" ")
+			return
+		}
+		if latexSpacingPunctNegative[ch] {
+			return
+		}
+		if isMathSpace(ch) {
+			box.pushStr(" ")
+			return
+		}
+		box.pushStr(string(ch))
+		return
+	}
+	switch name {
+	case "begin":
+		c.renderEnvironment(box, c.flat)
+		return
+	case "end":
+		c.readEnvNameRaw()
+		return
+	case "frac", "tfrac", "dfrac", "cfrac":
+		num := c.readGroupRendered(box)
+		den := c.readGroupRendered(box)
+		box.pushStr(mathFraction(num, den))
+		return
+	case "binom", "tbinom", "dbinom":
+		n := c.readGroupRendered(box)
+		k := c.readGroupRendered(box)
+		if n != "" || k != "" {
+			box.pushStr("C(" + n + ", " + k + ")")
+		}
+		return
+	case "sqrt":
+		c.sqrt(box)
+		return
+	case "boxed":
+		box.pushStr(c.readGroupRenderedMode(box, c.mode))
+		return
+	case "fbox", "framebox":
+		boxStr := c.readGroupRenderedMode(box, mathText)
+		box.pushStr(boxStr)
+		return
+	case "text", "textrm", "textit", "textbf", "textsf", "texttt", "textnormal", "mbox", "hbox":
+		box.pushStr(c.readGroupRenderedMode(box, mathText))
+		return
+	case "mathrm", "operatorname", "mathit", "mathsf", "mathtt", "mathnormal":
+		box.pushStr(c.readGroupRenderedMode(box, mathText))
+		return
+	case "mathbb":
+		box.pushStr(c.applyFontMapped("bb"))
+		return
+	case "mathcal", "mathscr":
+		box.pushStr(c.applyFontMapped("cal"))
+		return
+	case "mathfrak":
+		box.pushStr(c.applyFontMapped("frak"))
+		return
+	case "mathbf", "boldsymbol", "bm", "bold":
+		box.pushStr(c.applyFontMapped("bold"))
+		return
+	case "limits", "nolimits", "displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle", "mathstrut", "strut", "allowbreak", "nonumber", "notag", "mathopen", "mathclose", "mathbin", "mathrel", "mathord", "mathpunct", "mathinner", "mathop", "ensuremath":
+		return
+	case "label", "tag":
+		c.rawGroup()
+		return
+	case "not":
+		c.negate(box)
+		return
+	case "overset", "stackrel":
+		over := c.readGroupRendered(box)
+		base := c.readGroupRendered(box)
+		box.pushStr(base)
+		box.pushStr(superscriptString(over))
+		return
+	case "underset":
+		under := c.readGroupRendered(box)
+		base := c.readGroupRendered(box)
+		box.pushStr(base)
+		box.pushStr(subscriptString(under))
+		return
+	case "pmod":
+		arg, ok := c.rawGroup()
+		if ok {
+			if !box.atLineStart() && !box.endsWithSpace() {
+				box.pushStr(" ")
+			}
+			box.pushStr("(mod " + renderAtom(arg, c.depth, c.mode, c.flat) + ")")
+		}
+		return
+	case "bmod":
+		if !box.atLineStart() && !box.endsWithSpace() {
+			box.pushStr(" ")
+		}
+		box.pushStr("mod ")
+		return
+	case "left", "right", "big", "Big", "bigg", "Bigg", "bigl", "Bigl", "biggl", "Biggl", "bigr", "Bigr", "biggr", "Biggr", "bigm", "Bigm", "biggm", "Biggm", "middle":
+		box.pushStr(c.delimiter())
+		return
+	}
+	if font, ok := latexFonts[name]; ok {
+		box.pushStr(c.applyFont(font))
+		return
+	}
+	if mark, ok := latexAccents[name]; ok {
+		box.pushStr(c.accent(mark))
+		return
+	}
+	if width, ok := latexSpaceCommands[name]; ok {
+		if width == 2 {
+			box.pushStr("  ")
+		} else if width == 4 {
+			box.pushStr("    ")
+		} else if width > 0 {
+			box.pushStr(" ")
+		}
+		return
+	}
+	if sym, ok := latexSymbols[name]; ok {
+		box.pushStr(sym)
+		return
+	}
+	box.pushStr(name)
+}
+
+func (c *mathConverter) readEnvNameRaw() {
+	_, next, _ := envNameAt(c.src, c.pos)
+	c.pos = next
+}
+
+func (c *mathConverter) readGroupRendered(box *mathBox) string {
+	return c.readGroupRenderedMode(box, c.mode)
+}
+
+// readGroupRenderedMode renders a following braced group (or one
+// atom) under mode, returning the rendered string. Multi-line
+// results join with "; " in flat mode, newline otherwise.
+func (c *mathConverter) readGroupRenderedMode(box *mathBox, mode mathMode) string {
+	raw, ok := c.rawGroup()
+	if !ok {
+		if c.pos < len(c.src) && c.src[c.pos] == '\\' {
+			c.pos++
+			sub := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+			c.command(sub)
+			c.mode = mode
+			rows := sub.strings()
+			if c.flat {
+				return strings.Join(rows, "; ")
+			}
+			return strings.Join(rows, "\n")
+		}
+		if c.pos < len(c.src) {
+			r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+			c.pos += size
+			return string(r)
+		}
+		return ""
+	}
+	_ = box
+	return renderAtom(raw, c.depth, mode, c.flat)
+}
+
+func (c *mathConverter) readName() string {
+	start := c.pos
+	for c.pos < len(c.src) && isCommandName(c.src[c.pos]) {
+		c.pos++
+	}
+	return c.src[start:c.pos]
+}
+
+// readAtomSource reads one atom source (braced group body or one
+// token), for negation and similar one-atom commands.
+func (c *mathConverter) readAtomSource() (string, bool) { return c.rawGroup() }
+
+func (c *mathConverter) negate(box *mathBox) {
+	raw, ok := c.rawGroup()
+	var rendered string
+	if ok {
+		rendered = renderAtom(raw, c.depth, c.mode, c.flat)
+	} else {
+		// One atom: a command or a single rune.
+		if c.pos < len(c.src) && c.src[c.pos] == '\\' {
+			c.pos++
+			tmp := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+			c.command(tmp)
+			rendered = strings.Join(tmp.strings(), "\n")
+		} else if c.pos < len(c.src) {
+			r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+			c.pos += size
+			rendered = string(r)
+		}
+	}
+	switch rendered {
+	case "∈":
+		box.pushStr("∉")
+	case "=":
+		box.pushStr("≠")
+	case "<":
+		box.pushStr("≮")
+	case ">":
+		box.pushStr("≯")
+	case "≡":
+		box.pushStr("≢")
+	case "⊂":
+		box.pushStr("⊄")
+	case "⊆":
+		box.pushStr("⊈")
+	case "∃":
+		box.pushStr("∄")
+	default:
+		box.pushStr(rendered)
+		if rendered != "" {
+			box.pushStr("\u0338")
+		}
+	}
+}
+
+func (c *mathConverter) sqrt(box *mathBox) {
+	for c.pos < len(c.src) && isMathSpace(c.src[c.pos]) {
+		c.pos++
+	}
+	index := ""
+	hasIndex := false
+	if c.pos < len(c.src) && c.src[c.pos] == '[' {
+		c.pos++
+		start := c.pos
+		for c.pos < len(c.src) && c.src[c.pos] != ']' {
+			c.pos++
+		}
+		index = renderAtom(c.src[start:c.pos], c.depth, c.mode, c.flat)
+		hasIndex = true
+		if c.pos < len(c.src) {
+			c.pos++
+		}
+	}
+	radicand, ok := c.rawGroup()
+	if !ok {
+		radicand = ""
+		if c.pos < len(c.src) {
+			r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+			if c.src[c.pos] == '\\' {
+				c.pos++
+				tmp := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+				c.command(tmp)
+				radicand = strings.Join(tmp.strings(), "\n")
+			} else {
+				c.pos += size
+				radicand = string(r)
+			}
+		}
+	}
+	if ok {
+		radicand = renderAtom(radicand, c.depth, c.mode, c.flat)
+	}
+	box.pushStr(mathRoot(index, hasIndex, radicand))
+}
+
+func superscriptString(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if m, ok := latexSuperscript[r]; ok {
+			b.WriteRune(m)
+		} else {
+			return ""
+		}
 	}
 	return b.String()
 }
 
-// script renders a superscript or subscript, reading one group when
-// the argument is braced and one atom otherwise.
+func subscriptString(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if m, ok := latexSubscript[r]; ok {
+			b.WriteRune(m)
+		} else {
+			return ""
+		}
+	}
+	return b.String()
+}
+
+func isSpaceOnly(s string) bool {
+	for _, r := range s {
+		if r != ' ' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func isCommandName(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+
+func isMathSpace(b byte) bool     { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+func isMathSpaceRune(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
+
+// convertMathRows is the entry point inline.go uses.
+func convertMathRows(tex string, display bool) []string {
+	if len(tex) > maxMathSourceLen {
+		return []string{strings.TrimRight(tex, " \t")}
+	}
+	flat := !display
+	trimmed := strings.TrimSpace(tex)
+	c := &mathConverter{src: trimmed, mode: mathMath, flat: flat}
+	box := newMathBox(flat)
+	c.sequence(box)
+	rows := box.strings()
+	if flat {
+		joined := ""
+		for i, row := range rows {
+			if i > 0 {
+				joined += "; "
+			}
+			joined += strings.TrimRight(row, " \t")
+		}
+		return []string{joined}
+	}
+	// Display: grok trims trailing only; leading is box structure.
+	// Our sequence already suppresses leading gaps at line start,
+	// and convertMathRows historically trimmed right per row.
+	out := rows[:0]
+	for _, row := range rows {
+		row = strings.TrimRight(row, " \t")
+		if strings.TrimSpace(row) == "" {
+			continue
+		}
+		_ = out
+		out = append(out, row)
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
+}
+
+func convertMath(tex string) string {
+	trimmed := strings.TrimSpace(tex)
+	rows := convertMathRows(trimmed, false)
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[0]
+}
+
+// script renders ^ or _ argument. Follows grok fallback rules in
+// scriptText; wordlike detection reads the raw atom source.
 func (c *mathConverter) script(ch byte) string {
 	if c.pos < len(c.src) && c.src[c.pos] == '{' {
-		c.pos++
-		source := c.pos
-		raw := c.sequence()
-		// The source is kept beside the rendered text because the wordlike rule reads it: a
-		// \text wrapper is a statement about the author's intent that survives in the source and
-		// not in the rendered run.
-		atom := c.src[source:min(c.pos, len(c.src))]
-		if c.pos < len(c.src) && c.src[c.pos] == '}' {
-			c.pos++
-		}
-		return c.scriptText(ch, atom, raw)
+		raw, _ := c.rawGroup()
+		rendered := renderAtom(raw, c.depth, c.mode, c.flat)
+		return c.scriptText(ch, raw, rendered)
 	}
 	var atom, arg string
 	if c.pos < len(c.src) && c.src[c.pos] == '\\' {
-		// A command is one atom, so \alpha as a script argument
-		// takes its converted value rather than the lone
-		// backslash that readGroup would return.
+		start := c.pos
 		c.pos++
-		arg = c.command()
+		tmp := &mathBox{lines: [][]byte{{}}, flat: c.flat}
+		c.command(tmp)
+		arg = strings.Join(tmp.strings(), "\n")
+		atom = c.src[start:c.pos]
+		_ = atom
 		atom = arg
-	} else if runes := []rune(c.src[c.pos:]); len(runes) > 0 {
-		r := runes[0]
-		c.pos += len(string(r))
+	} else if c.pos < len(c.src) {
+		r, size := utf8.DecodeRuneInString(c.src[c.pos:])
+		c.pos += size
 		arg = string(r)
 		atom = arg
 	}
 	return c.scriptText(ch, atom, arg)
 }
 
-// scriptText maps one argument to its script form. An argument with no per-rune form keeps its
-// marker and parenthesizes only when it is longer than one rune, which is the documented fallback.
-//
-// The marker is load-bearing rather than decorative: without it s^{\alpha(t)} renders as s(α(t)),
-// and a Regge pole reads as a function call. That is why the fallback carries the marker the author
-// wrote instead of dropping it.
 func (c *mathConverter) scriptText(ch byte, atom, arg string) string {
 	table := latexSubscript
 	if ch == '^' {
@@ -324,152 +674,4 @@ func (c *mathConverter) scriptText(ch byte, atom, arg string) string {
 		b.WriteRune(table[r])
 	}
 	return b.String()
-}
-
-// command renders one backslash command. An unknown command degrades
-// to its bare name rather than disappearing.
-func (c *mathConverter) command() string {
-	name := c.readName()
-	if name == "" {
-		if c.pos >= len(c.src) {
-			return ""
-		}
-		ch := c.src[c.pos]
-		c.pos++
-		if width, ok := latexSpacingPunct[ch]; ok {
-			return strings.Repeat(" ", width)
-		}
-		if latexSpacingPunctNegative[ch] {
-			return ""
-		}
-		if isMathSpace(ch) {
-			return " "
-		}
-		return string(ch)
-	}
-	if font, ok := latexFonts[name]; ok {
-		return c.applyFont(font)
-	}
-	if mark, ok := latexAccents[name]; ok {
-		return c.accent(mark)
-	}
-	switch name {
-	case "frac", "tfrac", "dfrac":
-		num := c.readGroup()
-		den := c.readGroup()
-		return mathFraction(num, den)
-	case "sqrt":
-		index := c.readOptional()
-		radicand := c.readGroup()
-		return mathRoot(index, radicand)
-	case "text", "textrm", "textnormal", "mbox", "operatorname":
-		return c.readGroup()
-	case "begin", "end":
-		c.readEnvName()
-		return " "
-	case "left", "right":
-		// The delimiter that follows the command belongs in the output: the command itself only
-		// sizes it. A dot means the author asked for an invisible delimiter, so it contributes
-		// nothing rather than a stray period.
-		return c.delimiter()
-	case "big", "Big", "bigg", "Bigg", "bigl", "Bigr", "bigr", "Bigl", "biggl", "Biggl", "biggr", "Biggr", "bigm", "Bigm", "biggm", "Biggm", "middle":
-		// A sizing command carries no delimiter of its own when it is written without one.
-		return c.delimiter()
-	}
-	if width, ok := latexSpaceCommands[name]; ok {
-		return strings.Repeat(" ", width)
-	}
-	if sym, ok := latexSymbols[name]; ok {
-		return sym
-	}
-	return name
-}
-
-// readName reads the letters of a command name.
-func (c *mathConverter) readName() string {
-	start := c.pos
-	for c.pos < len(c.src) && isCommandName(c.src[c.pos]) {
-		c.pos++
-	}
-	return c.src[start:c.pos]
-}
-
-// readGroup reads one braced argument as Unicode. A missing brace
-// reads one token, which is what TeX does for a one-letter
-// argument.
-func (c *mathConverter) readGroup() string {
-	if c.pos < len(c.src) && c.src[c.pos] == '{' {
-		c.pos++
-		c.depth++
-		inner := c.sequence()
-		c.depth--
-		if c.pos < len(c.src) && c.src[c.pos] == '}' {
-			c.pos++
-		}
-		return inner
-	}
-	if c.pos >= len(c.src) {
-		return ""
-	}
-	ch := c.src[c.pos]
-	c.pos++
-	if ch == '\\' {
-		return c.command()
-	}
-	return string(ch)
-}
-
-// readOptional reads an optional bracket argument, which only sqrt
-// uses.
-func (c *mathConverter) readOptional() string {
-	if c.pos < len(c.src) && c.src[c.pos] == '[' {
-		c.pos++
-		start := c.pos
-		for c.pos < len(c.src) && c.src[c.pos] != ']' {
-			c.pos++
-		}
-		arg := c.src[start:c.pos]
-		if c.pos < len(c.src) && c.src[c.pos] == ']' {
-			c.pos++
-		}
-		return arg
-	}
-	return ""
-}
-
-// readEnvName consumes the environment name after \begin or \end.
-func (c *mathConverter) readEnvName() {
-	if c.pos < len(c.src) && c.src[c.pos] == '{' {
-		for c.pos < len(c.src) && c.src[c.pos] != '}' {
-			c.pos++
-		}
-		if c.pos < len(c.src) {
-			c.pos++
-		}
-	}
-}
-
-// isSpaceOnly reports whether a rendered atom is nothing but space, which the sequence loop
-// uses to collapse a spacing command beside ordinary whitespace into one gap.
-func isSpaceOnly(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if r != ' ' {
-			return false
-		}
-	}
-	return true
-}
-
-// isCommandName reports whether a byte can be part of a command
-// name.
-func isCommandName(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
-}
-
-// isMathSpace reports whether a byte is whitespace inside math.
-func isMathSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
