@@ -86,6 +86,33 @@ type Markdown struct {
 	streamOnce sync.Once
 }
 
+// Release drops every retained snapshot, cache, and renderer buffer
+// this component holds. Purely a memory operation, callable from
+// any goroutine between frames: it clears the document and request
+// stores and the frame cache, and releases both renderers. The next
+// Static/Frame/Live re-renders from Content. A worker already in
+// flight may still publish one snapshot after Release returns; the
+// next Release, or the next content change, replaces it.
+func (m *Markdown) Release() {
+	m.cache = frameCache{}
+	m.drained.Store(false)
+	m.lastReq = renderRequest{}
+	if m.doc != nil {
+		m.doc.Set(nil)
+	}
+	if m.req != nil {
+		m.req.Set(renderRequest{})
+	}
+	if m.workerState != nil {
+		st := m.workerState.Get()
+		if st.r != nil {
+			st.r.Release()
+		}
+		m.workerState.Set(renderState{})
+	}
+	m.sync.r.Release()
+}
+
 // Push appends one streamed token to the document and schedules a render of the
 // growing source. It is safe from any goroutine: the chunk queue lives in a
 // store, so the update wakes the frame loop and the worker pushes the chunk into
@@ -295,9 +322,10 @@ func (m *Markdown) ensure(width int) *markdownDoc {
 	if m.doc == nil {
 		m.doc = ranch.NewStore[*markdownDoc](nil)
 	}
-	// Use records the dependency on the snapshot store so a worker that
-	// publishes a new snapshot wakes the loop.
-	cur := m.doc.Use()
+	// UseEqual records the snapshot pointer: a re-published identical
+	// snapshot does not redraw, and no DeepEqual walk over spans runs
+	// per store change (docs/state.md: selectors stay cheap).
+	cur := ranch.UseEqual(m.doc, func(d **markdownDoc) *markdownDoc { return *d }, func(a, b *markdownDoc) bool { return a == b })
 	m.initStream()
 	// Use records the dependency on the chunk queue so a Push from any
 	// goroutine wakes the loop to schedule the worker.
@@ -353,7 +381,7 @@ func renderDoc(state *renderState, req renderRequest) markdownDoc {
 	configureRenderer(state, req)
 	doc := buildDoc(state.r.RenderOutput(req.content, req.width))
 	if req.drop {
-		state.r.Reset()
+		state.r.Release()
 	}
 	return doc
 }

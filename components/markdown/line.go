@@ -236,16 +236,26 @@ func joinWithNewline(lines []styledLine) styledLine {
 // ranchSpans returns the line as ranch spans for rendering. Adjacent spans of
 // the same style merge so the element carries one run per style change.
 func (l styledLine) ranchSpans() []ranch.Span {
-	out := make([]ranch.Span, 0, len(l.spans))
+	_, out := l.appendRanchSpans(make([]ranch.Span, 0, len(l.spans)))
+	return out
+}
+
+// appendRanchSpans appends this line's coalesced spans to arena and
+// returns the grown arena and the sub-slice for this line. Merging
+// adjacent equal styles can only extend the last appended span, which
+// sits at the arena tail for this line, so no published span of an
+// earlier line is ever rewritten.
+func (l styledLine) appendRanchSpans(arena []ranch.Span) ([]ranch.Span, []ranch.Span) {
+	start := len(arena)
 	for _, sp := range l.spans {
 		ts := sp.style.textStyle()
-		if n := len(out); n > 0 && out[n-1].Style == ts {
-			out[n-1].Text += sp.text
+		if len(arena) > start && arena[len(arena)-1].Style == ts {
+			arena[len(arena)-1].Text += sp.text
 			continue
 		}
-		out = append(out, ranch.Span{Text: sp.text, Style: ts})
+		arena = append(arena, ranch.Span{Text: sp.text, Style: ts})
 	}
-	return out
+	return arena, arena[start:]
 }
 
 // ansi projects the line back to the SGR string form callers and tests read.

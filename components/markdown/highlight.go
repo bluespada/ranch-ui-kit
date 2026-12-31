@@ -54,10 +54,11 @@ func (e *emitter) highlight(lang string, body []string, closed bool) ([]styledLi
 	}
 	if closed {
 		e.open.reset()
-		if len(e.codes) >= codeCacheMax {
-			clear(e.codes)
+		if e.putCode != nil {
+			e.putCode(key, out)
+		} else {
+			e.codes[key] = out
 		}
-		e.codes[key] = out
 		return out, true
 	}
 	e.open.store(lang, body, out)

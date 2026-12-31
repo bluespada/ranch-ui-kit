@@ -15,10 +15,15 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// codeCacheMax caps how many highlighted fences stay resident. It is
-// cleared as a whole rather than evicted, because a transcript that
-// needs more than this is not re-rendering the same fences anyway.
-const codeCacheMax = 256
+// codeCacheMaxBytes caps the total retained size of highlighted
+// fences. A fence entry costs roughly its plain text plus a span
+// header per run, so the budget counts both; the entry count alone
+// does not bound memory (one fence can hold thousands of lines).
+// codeCacheMaxEntries is a secondary guard against many tiny fences.
+const (
+	codeCacheMaxBytes   = 4 << 20
+	codeCacheMaxEntries = 256
+)
 
 // lexerCacheMax caps how many language lexers stay resident. The cap
 // is generous relative to a normal transcript, and an eviction only

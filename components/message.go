@@ -56,6 +56,14 @@ type MessageContent struct {
 	// Finished draws the prefix settled with no animation, so the frame clock
 	// goes idle when the message is done.
 	Finished bool
+	// cache is shared by copies of this value (same pattern as the
+	// animated prefix): it retains one offscreen capture for the
+	// settled prefix so a settled Paint allocates only the painter
+	// reset. Lazily created by settledTinted; a copied value that
+	// changes Style or PrefixStyle must not reuse it, which the
+	// key check in settledTinted enforces.
+	cache    *tintedCache
+	cacheKey messageCacheKey
 }
 
 // Measure implements ranch.Element by measuring the row.
@@ -159,7 +167,7 @@ func (m MessageContent) prefixElement(style TextStyle) ranch.Element {
 		return nil
 	}
 	if m.Finished {
-		return m.settledPrefix(style)
+		return (&m).settledPrefix(style)
 	}
 	if m.PrefixStyle == PrefixCallOutCard {
 		children := make([]ranch.Element, prefixFrameCount)
@@ -192,10 +200,32 @@ func (m MessageContent) prefixElement(style TextStyle) ranch.Element {
 	}
 }
 
+// messageCacheKey identifies the settled-prefix inputs a cached
+// capture depends on. Element identity is compared by pointer via
+// interface equality only for comparable dynamic types; a Prefix
+// value that is not comparable falls back to no reuse (key zero
+// never matches a stored non-zero key check in settledTinted).
+type messageCacheKey struct {
+	prefix   ranch.Element
+	effect   PrefixStyle
+	style    TextStyle
+	duration int
+}
+
+func (m *MessageContent) settledCache(style TextStyle) *tintedCache {
+	key := messageCacheKey{prefix: m.Prefix, effect: m.PrefixStyle, style: style, duration: m.durationMs()}
+	if m.cache != nil && m.cacheKey == key {
+		return m.cache
+	}
+	m.cache = &tintedCache{}
+	m.cacheKey = key
+	return m.cache
+}
+
 // settledPrefix draws the prefix in its finished state with no animation: the
 // callout card at full accent, a dashed prefix filled to solid, and every other
 // style in the plain foreground color.
-func (m MessageContent) settledPrefix(style TextStyle) ranch.Element {
+func (m *MessageContent) settledPrefix(style TextStyle) ranch.Element {
 	if m.PrefixStyle == PrefixCallOutCard {
 		return m.callOutCard(style, 0.5)
 	}
@@ -204,6 +234,7 @@ func (m MessageContent) settledPrefix(style TextStyle) ranch.Element {
 		effect:  m.PrefixStyle,
 		style:   style,
 		settled: true,
+		cache:   m.settledCache(style),
 	}
 }
 

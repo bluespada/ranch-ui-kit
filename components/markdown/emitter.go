@@ -24,8 +24,12 @@ type emitter struct {
 	style    *StyleBag
 	resolved resolvedStyles
 	codes    map[string][]styledLine
-	src      []byte
-	lines    []styledLine
+	// putCode stores into the renderer's fence cache with byte
+	// accounting. Set by resetEmitter; nil in emitter-only tests
+	// falls back to a plain map write without accounting.
+	putCode func(key string, lines []styledLine)
+	src     []byte
+	lines   []styledLine
 	// spanBuf is the backing storage for the spans line builders allocate
 	// during one render. It is reset with the emitter and keeps its capacity
 	// between renders.
@@ -162,6 +166,7 @@ func (r *Renderer) resetEmitter(src []byte, width, bound int) *emitter {
 		style:         &r.style,
 		resolved:      r.resolved,
 		codes:         r.codeCache,
+		putCode:       r.putCode,
 		osc8:          r.osc8,
 		width:         width,
 		lexers:        &r.lexers,
