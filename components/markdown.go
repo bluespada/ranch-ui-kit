@@ -589,7 +589,7 @@ func (m *Markdown) visibleLinesAt(doc *markdownDoc, tMs float64, speed int) [][]
 		mask := doc.textMask[i]
 		ti := 0
 		for k, cell := range src {
-			if mask[k>>6]&(1<<(k&63)) == 0 {
+			if k>>6 < len(mask) && mask[k>>6]&(1<<(k&63)) == 0 {
 				cells[k] = cell
 				continue
 			}
@@ -653,7 +653,7 @@ func (m *Markdown) settledSpans(doc *markdownDoc, i int, st stream, start int) [
 	mask := doc.textMask[i]
 	ti := 0
 	for k, cell := range src {
-		if mask[k>>6]&(1<<(k&63)) != 0 {
+		if k>>6 < len(mask) && mask[k>>6]&(1<<(k&63)) != 0 {
 			cell = m.effectCell(settled, start+ti, cell)
 			ti++
 		}
@@ -693,11 +693,25 @@ type markdownDoc struct {
 
 // buildDoc converts one render into the span lines plus the per-line tables the
 // stream reads. It runs on the parse worker, never on the render goroutine. The
-// outer slices are copied because the renderer reuses its scratch slices.
+// outer slices are copied because the renderer reuses its scratch slices. The
+// per-line spans are copied into one arena: each line's slice still aliases
+// the renderer's reusable span arena, which the next render overwrites, so
+// a snapshot must own its Span structs.
 func buildDoc(out markdown.Output) markdownDoc {
 	n := len(out.Spans)
+	total := 0
+	for _, spans := range out.Spans {
+		total += len(spans)
+	}
+	arena := make([]ranch.Span, 0, total)
+	lines := make([][]ranch.Span, n)
+	for i, spans := range out.Spans {
+		start := len(arena)
+		arena = append(arena, spans...)
+		lines[i] = arena[start:len(arena):len(arena)]
+	}
 	doc := markdownDoc{
-		spans:     append([][]ranch.Span(nil), out.Spans...),
+		spans:     lines,
 		static:    append([]bool(nil), out.Static...),
 		textMask:  make([][]uint64, n),
 		textStart: make([]int, n),
