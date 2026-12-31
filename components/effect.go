@@ -40,12 +40,18 @@ type stream struct {
 
 // arrivalMs reports the time rune j starts to appear at this speed.
 func (s stream) arrivalMs(j int) float64 {
+	if s.speed <= 0 {
+		return 0
+	}
 	return float64(j) * 1000 / float64(s.speed)
 }
 
 // windowMs reports how long one rune animates: the time the stream needs to
 // reveal window runes, so the animation scales with the speed.
 func (s stream) windowMs() float64 {
+	if s.speed <= 0 {
+		return 0
+	}
 	return float64(s.window) * 1000 / float64(s.speed)
 }
 
@@ -64,7 +70,7 @@ func (s stream) shown() int {
 		return 0
 	}
 	if s.speed <= 0 {
-		return 1
+		return s.total
 	}
 	count := int(math.Floor(s.tMs*float64(s.speed)/1000)) + 1
 	count = min(max(count, 0), s.total)
@@ -84,6 +90,9 @@ func (s stream) opacityLevel(j int) int {
 	if age < 0 {
 		return -1
 	}
+	if w := s.windowMs(); w <= 0 {
+		return fadeLevels
+	}
 	p := math.Min(age/s.windowMs(), 1)
 	return int(math.Round(easeOutCubic(p) * fadeLevels))
 }
@@ -93,6 +102,9 @@ func (s stream) opacityLevel(j int) int {
 func (s stream) glitchIntensity(j int) float64 {
 	age := s.tMs - s.arrivalMs(j)
 	if age < 0 {
+		return 0
+	}
+	if w := s.windowMs(); w <= 0 {
 		return 0
 	}
 	p := math.Min(age/s.windowMs(), 1)

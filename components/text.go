@@ -129,6 +129,9 @@ func (t Text) SpeedCount() int { return len(t.SpeedsOrDefault()) }
 func (t Text) Speed(index int) int {
 	speeds := t.SpeedsOrDefault()
 	index = min(max(index, 0), len(speeds)-1)
+	if speeds[index] <= 0 {
+		return defaultSpeeds[0]
+	}
 	return speeds[index]
 }
 
